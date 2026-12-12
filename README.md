@@ -13,6 +13,27 @@ There are no dependencies: it needs only Node.js 22.13 or newer (it uses the bui
 
 ## 1. Run the server
 
+### On a Raspberry Pi (recommended)
+
+You need a Pi 3, 4, 5 or Zero 2 W running Raspberry Pi OS. On the Pi, or over SSH, run:
+
+```bash
+sudo apt install -y git
+git clone https://github.com/daboneman911/Wishlist.git ~/wishlist
+cd ~/wishlist
+sudo ./deploy/pi-setup.sh
+```
+
+The script installs Node.js 22, creates your access code, and sets the app to run in the background and restart on boot. It also installs [Tailscale](https://tailscale.com), which gives the Pi a private HTTPS address like `https://raspberrypi.tail1234.ts.net` that only your own devices can open. At the end it prints the address and your access code.
+
+- When it asks, open the Tailscale link and sign in (a free account). If it asks you to enable HTTPS, open that link too.
+- On your phone, install the **Tailscale** app and sign in with the same account. You need it running to reach the wishlist.
+- **To update later:** `cd ~/wishlist && ./deploy/pi-update.sh`
+- **To see logs:** `journalctl -u wishlist -f`. **To change settings:** edit `~/wishlist/.env`, then run `sudo systemctl restart wishlist`.
+- Your list is stored in `~/wishlist/data/wishlist.db`. Copy that file to back it up.
+
+### On any other machine
+
 ```bash
 cp .env.example .env              # then edit WISHLIST_TOKEN
 export $(grep -v '^#' .env | xargs)

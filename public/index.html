@@ -29,25 +29,33 @@
     </section>
 
     <section id="app" hidden>
-      <div id="toast" role="status" hidden></div>
+      <div id="toast" role="status" hidden><span class="msg"></span><button class="undo ghost" hidden>Undo</button></div>
 
       <form id="add-form" class="card add">
         <input name="url" type="url" inputmode="url" placeholder="Paste a product link…" required>
         <button type="submit">Add</button>
       </form>
 
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-view="wishlist" role="tab">Wishlist <span class="count"></span></button>
+        <button class="tab" data-view="purchased" role="tab">Purchased <span class="count"></span></button>
+      </div>
+
       <div class="toolbar">
         <span id="summary"></span>
+        <span class="spacer"></span>
+        <select id="merchant-filter" aria-label="Filter by store"><option value="">All stores</option></select>
         <select id="sort" aria-label="Sort">
           <option value="new">Newest</option>
           <option value="drop">Biggest drop</option>
           <option value="price-asc">Price: low → high</option>
           <option value="price-desc">Price: high → low</option>
+          <option value="store">Store A → Z</option>
         </select>
       </div>
 
       <ul id="items"></ul>
-      <p id="empty" hidden>Nothing here yet. Share a product page to this app, or paste a link above.</p>
+      <p id="empty" hidden></p>
     </section>
   </main>
 
@@ -55,11 +63,12 @@
     <form method="dialog" id="edit-form">
       <h2>Edit item</h2>
       <label>Name <input name="title"></label>
+      <label>Store <input name="merchant" placeholder="Detected automatically"></label>
       <label>Alert me when the price is at or below <input name="target_price" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label>Current price (manual override) <input name="price" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label>Notes <textarea name="notes" rows="3"></textarea></label>
       <div class="row">
-        <button value="delete" class="danger">Delete</button>
+        <button value="delete" class="danger">Remove</button>
         <span class="spacer"></span>
         <button value="cancel" class="ghost">Cancel</button>
         <button value="save">Save</button>
@@ -67,10 +76,25 @@
     </form>
   </dialog>
 
+  <dialog id="menu" class="sheet">
+    <form method="dialog">
+      <p class="sheet-title"></p>
+      <button value="open" class="ghost">↗ Open in store</button>
+      <button value="refresh" class="ghost">↻ Check price now</button>
+      <button value="edit" class="ghost">✎ Edit name, store, target price…</button>
+      <button value="share" class="ghost">⇪ Share or copy link</button>
+      <button value="purchased" class="ghost">✓ Mark as purchased</button>
+      <button value="unpurchased" class="ghost">↩ Move back to wishlist</button>
+      <button value="delete" class="ghost danger">🗑 Remove from list</button>
+      <button value="cancel" class="ghost cancel">Cancel</button>
+    </form>
+  </dialog>
+
   <template id="item-tpl">
     <li class="item card">
       <a class="thumb" target="_blank" rel="noopener"><img alt="" loading="lazy"></a>
       <div class="info">
+        <div class="merchant"></div>
         <a class="title" target="_blank" rel="noopener"></a>
         <div class="meta"></div>
         <div class="price-row">
@@ -82,8 +106,7 @@
         <div class="notes"></div>
       </div>
       <div class="actions">
-        <button class="ghost refresh" title="Check price now">↻</button>
-        <button class="ghost edit" title="Edit">✎</button>
+        <button class="ghost more" title="More options" aria-label="More options">⋯</button>
       </div>
     </li>
   </template>

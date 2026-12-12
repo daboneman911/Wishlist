@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrice, normalizeUrl, extractUrl, extractFromHtml } from '../src/scraper.js';
+import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl } from '../src/scraper.js';
 
 test('parsePrice handles common formats', () => {
   assert.equal(parsePrice('$1,299.99'), 1299.99);
@@ -76,4 +76,23 @@ test('extracts Amazon buy-box price', () => {
   assert.equal(d.price, 278);
   assert.equal(d.currency, 'USD');
   assert.equal(d.image, 'https://m.media-amazon.com/h.jpg');
+});
+
+test('detects merchant names', () => {
+  assert.equal(merchantFromUrl('https://www.nike.com/t/air-max-90/DM0029-100'), 'Nike');
+  assert.equal(merchantFromUrl('https://kith.com/products/kh123'), 'Kith');
+  assert.equal(merchantFromUrl('https://www.amazon.co.uk/dp/B0ABC12345'), 'Amazon');
+  assert.equal(merchantFromUrl('https://shop.coolbrand.com/p/1'), 'Coolbrand');
+  // Known stores win over the page's own site name.
+  assert.equal(detectMerchant('https://www.nike.com/t/x', { siteName: 'Nike.com' }), 'Nike');
+  // Otherwise the page's og:site_name is used, cleaned up.
+  assert.equal(detectMerchant('https://www.someshop.com/p', { siteName: 'Some Shop | Official Site' }), 'Some Shop');
+  assert.equal(detectMerchant('https://www.someshop.com/p', { siteName: 'Some Shop.com' }), 'Some Shop');
+});
+
+test('extractFromHtml reports merchant from og:site_name', () => {
+  const html = `<meta property="og:site_name" content="Aimé Leon Dore"><meta property="og:title" content="Wool Coat">
+    <meta property="product:price:amount" content="650">`;
+  assert.equal(extractFromHtml(html, 'https://www.aimeleondore.com/products/coat').merchant, 'Aimé Leon Dore');
+  assert.equal(extractFromHtml(html.replace('Aimé Leon Dore', 'Tiny Label Co'), 'https://tinylabel.example/p').merchant, 'Tiny Label Co');
 });

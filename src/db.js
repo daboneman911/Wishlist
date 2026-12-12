@@ -37,16 +37,22 @@ export function openDb(file) {
     CREATE INDEX IF NOT EXISTS idx_history_item ON price_history(item_id, checked_at);
   `);
 
+  // Migrations for databases created by earlier versions.
+  const cols = new Set(db.prepare('PRAGMA table_info(items)').all().map((c) => c.name));
+  if (!cols.has('merchant')) db.exec('ALTER TABLE items ADD COLUMN merchant TEXT');
+  if (!cols.has('merchant_locked')) db.exec('ALTER TABLE items ADD COLUMN merchant_locked INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('purchased_at')) db.exec('ALTER TABLE items ADD COLUMN purchased_at TEXT');
+
   const q = {
     all: db.prepare('SELECT * FROM items ORDER BY created_at DESC, id DESC'),
     get: db.prepare('SELECT * FROM items WHERE id = ?'),
     byUrl: db.prepare('SELECT * FROM items WHERE url = ?'),
-    insert: db.prepare('INSERT INTO items (url, title, site, notes) VALUES (?, ?, ?, ?)'),
+    insert: db.prepare('INSERT INTO items (url, title, site, merchant, notes) VALUES (?, ?, ?, ?, ?)'),
     del: db.prepare('DELETE FROM items WHERE id = ?'),
     history: db.prepare('SELECT price, currency, checked_at FROM price_history WHERE item_id = ? ORDER BY checked_at, id'),
     addHistory: db.prepare('INSERT INTO price_history (item_id, price, currency) VALUES (?, ?, ?)'),
     stale: db.prepare(
-      "SELECT * FROM items WHERE last_checked IS NULL OR last_checked < datetime('now', ?) ORDER BY last_checked"
+      "SELECT * FROM items WHERE purchased_at IS NULL AND (last_checked IS NULL OR last_checked < datetime('now', ?)) ORDER BY last_checked"
     ),
   };
 
@@ -55,8 +61,8 @@ export function openDb(file) {
     list: () => q.all.all(),
     get: (id) => q.get.get(id),
     byUrl: (url) => q.byUrl.get(url),
-    insert(url, title, site, notes) {
-      const r = q.insert.run(url, title ?? null, site ?? null, notes ?? null);
+    insert(url, title, site, merchant, notes) {
+      const r = q.insert.run(url, title ?? null, site ?? null, merchant ?? null, notes ?? null);
       return q.get.get(r.lastInsertRowid);
     },
     remove: (id) => q.del.run(id).changes > 0,

@@ -8,7 +8,7 @@ import { createServer } from '../src/server.js';
 let shopPrice = '59.99';
 const shop = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
-  res.end(`<html><head><title>Fake Shop</title>
+  res.end(`<html><head><title>Fake Shop</title><meta property="og:site_name" content="Kettle Co">
     <script type="application/ld+json">{"@type":"Product","name":"Blue Kettle","image":"/k.png",
     "offers":{"@type":"Offer","price":"${shopPrice}","priceCurrency":"USD"}}</script></head></html>`);
 });
@@ -51,6 +51,7 @@ test('add item from shared text, track price changes, dedupe', async () => {
   assert.equal(res.status, 201);
   const item = await res.json();
   assert.equal(item.title, 'Blue Kettle');
+  assert.equal(item.merchant, 'Kettle Co');
   assert.equal(item.price, 59.99);
   assert.equal(item.url, shopUrl);
   assert.equal(item.image, shopUrl.replace('/products/kettle', '/k.png'));
@@ -73,6 +74,22 @@ test('add item from shared text, track price changes, dedupe', async () => {
   assert.equal(edited.target_price, 40);
   assert.equal(edited.price, 39);
   assert.equal(edited.notes, 'for the office');
+
+  // Store name can be overridden, and the override survives price checks.
+  res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { merchant: 'My Store' } });
+  assert.equal((await res.json()).merchant, 'My Store');
+  res = await call(`/api/items/${item.id}/refresh`, { method: 'POST' });
+  assert.equal((await res.json()).merchant, 'My Store');
+  res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { merchant: '' } });
+  assert.equal((await res.json()).merchant, '127.0.0.1');
+  res = await call(`/api/items/${item.id}/refresh`, { method: 'POST' });
+  assert.equal((await res.json()).merchant, 'Kettle Co');
+
+  // Mark as purchased and back.
+  res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { purchased: true } });
+  assert.ok((await res.json()).purchased_at);
+  res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { purchased: false } });
+  assert.equal((await res.json()).purchased_at, null);
 
   assert.equal((await call(`/api/items/${item.id}`, { method: 'DELETE' })).status, 200);
   assert.deepEqual(await (await call('/api/items')).json(), []);

@@ -1,5 +1,5 @@
 // Minimal service worker: required for the app to be installable (and appear in the Android share sheet).
-const CACHE = 'wishlist-v1';
+const CACHE = 'wishlist-v2';
 const SHELL = ['/', '/app.js', '/style.css', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

@@ -106,3 +106,58 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
   .item { grid-template-columns: 64px 1fr auto; }
   .thumb { width: 64px; height: 64px; }
 }
+
+/* Store name */
+.merchant {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 1px;
+}
+.merchant:empty { display: none; }
+
+/* Wishlist / Purchased tabs */
+.tabs { display: flex; gap: 4px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.tab {
+  background: none; color: var(--muted); border-radius: 0; padding: 8px 12px;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.count { font-weight: 400; color: var(--muted); }
+.toolbar { gap: 8px; flex-wrap: wrap; }
+.toolbar #summary { white-space: nowrap; }
+.toolbar select { min-width: 0; max-width: 100%; }
+@media (max-width: 480px) {
+  .toolbar #summary { flex-basis: 100%; }
+  .toolbar .spacer { display: none; }
+  .toolbar select { flex: 1; }
+}
+
+.item.purchased { opacity: 0.75; }
+.item.purchased .thumb img { filter: grayscale(0.6); }
+button.more { font-size: 1.4rem; line-height: 1; padding: 4px 10px; }
+
+/* Action sheet */
+dialog.sheet {
+  padding: 8px; width: auto; max-width: 420px; max-height: calc(100% - 16px); overflow-y: auto;
+}
+@media (max-width: 600px) {
+  /* Bottom sheet on phones */
+  dialog.sheet {
+    position: fixed; inset: auto 8px calc(8px + env(safe-area-inset-bottom)) 8px;
+    margin: 0 auto; border-radius: 18px;
+  }
+}
+.sheet form { display: grid; }
+.sheet button { text-align: left; padding: 12px; font-weight: 500; border-radius: 10px; color: var(--text); }
+.sheet button:hover, .sheet button:focus-visible { background: var(--bg); }
+.sheet button.danger { color: var(--up); }
+.sheet button.cancel { text-align: center; color: var(--muted); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+.sheet button[hidden] { display: none; }
+.sheet-title {
+  margin: 4px 12px 8px; font-size: 0.85rem; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Toast with Undo */
+#toast { display: flex; align-items: center; gap: 12px; }
+#toast[hidden] { display: none; }
+#toast .undo { color: inherit; text-decoration: underline; padding: 2px 4px; font-weight: 700; }

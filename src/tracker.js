@@ -39,6 +39,8 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
   // Only fill in title/image if the user hasn't set them (or they're empty).
   if (!item.title && data.title) fields.title = data.title.slice(0, 300);
   if (data.image) fields.image = data.image;
+  // Keep a merchant name the user typed; otherwise use the best detected one.
+  if (data.merchant && !item.merchant_locked) fields.merchant = data.merchant;
   if (data.available != null) fields.available = data.available ? 1 : 0;
 
   if (data.price) {

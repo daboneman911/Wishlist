@@ -5,6 +5,8 @@ A self-hosted wishlist. You send product pages to it from your phone's **share s
 - **Android:** install the web app and it appears in the share sheet.
 - **iPhone/iPad:** Apple doesn't let web apps join the share sheet, so a 1-minute Shortcut fills that role (below).
 - **Prices:** the server reads the product data that most stores publish for Google Shopping (schema.org JSON-LD, OpenGraph, microdata). It uses the store's product JSON on Shopify stores and reads the buy box on Amazon. By default it checks every 6 hours.
+- **Store names:** each item shows where it's from (Nike, Kith, END., SSENSE…), and you can filter or sort by store. Names come from a list of well-known stores, then the page's own site name, then the web address. You can rename a store via ✎ Edit; clear the field to go back to automatic.
+- **Managing items:** the **⋯** button on each item lets you open it in the store, check the price now, edit it, share or copy the link, mark it as purchased (it moves to a *Purchased* tab and stops being price-checked), or remove it. A removal can be undone for a few seconds.
 - **Extras:** target-price alerts, notes, price-history sparkline, out-of-stock detection, de-duplication (tracking junk like `utm_*` is stripped, and Amazon links collapse to `/dp/ASIN`), and a manual price override for sites that block automatic checks.
 
 There are no dependencies: it needs only Node.js 22.13 or newer (it uses the built-in SQLite).
@@ -101,7 +103,7 @@ All endpoints need `Authorization: Bearer <WISHLIST_TOKEN>` (or the session cook
 |---|---|---|---|
 | `GET` | `/api/items` | | All items with price history |
 | `POST` | `/api/items` | `{url}` or `{text}` (a URL is extracted from the text), optional `title`, `notes` | Add an item and fetch its price |
-| `PATCH` | `/api/items/:id` | any of `title`, `notes`, `target_price`, `price` | Edit an item (`price` is a manual override) |
+| `PATCH` | `/api/items/:id` | any of `title`, `merchant`, `notes`, `target_price`, `price`, `purchased` | Edit an item (`price` is a manual override; `merchant: ""` returns to auto-detection; `purchased: true/false`) |
 | `DELETE` | `/api/items/:id` | | Remove an item |
 | `POST` | `/api/items/:id/refresh` | | Re-check one price now |
 | `POST` | `/api/refresh-all` | | Re-check everything in the background |

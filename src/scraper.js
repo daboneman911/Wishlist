@@ -45,6 +45,56 @@ export function siteName(url) {
   }
 }
 
+// Display names for stores whose domain doesn't capitalise well on its own.
+const KNOWN_MERCHANTS = {
+  nike: 'Nike', kith: 'Kith', adidas: 'adidas', newbalance: 'New Balance', amazon: 'Amazon', etsy: 'Etsy', ebay: 'eBay',
+  ssense: 'SSENSE', endclothing: 'END.', stockx: 'StockX', goat: 'GOAT', footlocker: 'Foot Locker', jdsports: 'JD Sports',
+  finishline: 'Finish Line', dickssportinggoods: "Dick's Sporting Goods", mrporter: 'MR PORTER', 'net-a-porter': 'NET-A-PORTER',
+  farfetch: 'Farfetch', nordstrom: 'Nordstrom', bestbuy: 'Best Buy', target: 'Target', walmart: 'Walmart', costco: 'Costco',
+  homedepot: 'The Home Depot', lowes: "Lowe's", rei: 'REI', hm: 'H&M', zara: 'Zara', uniqlo: 'UNIQLO', jcrew: 'J.Crew',
+  apple: 'Apple', patagonia: 'Patagonia', thenorthface: 'The North Face', converse: 'Converse', vans: 'Vans', asos: 'ASOS',
+  urbanoutfitters: 'Urban Outfitters', aritzia: 'Aritzia', lululemon: 'lululemon', supremenewyork: 'Supreme', bape: 'BAPE',
+  stussy: 'Stüssy', aimeleondore: 'Aimé Leon Dore', fearofgod: 'Fear of God', sneakersnstuff: 'Sneakersnstuff', ikea: 'IKEA',
+  wayfair: 'Wayfair', crateandbarrel: 'Crate & Barrel', 'williams-sonoma': 'Williams Sonoma', sephora: 'Sephora', ulta: 'Ulta Beauty',
+  macys: "Macy's", bloomingdales: "Bloomingdale's", saksfifthavenue: 'Saks Fifth Avenue', grailed: 'Grailed', flightclub: 'Flight Club',
+};
+
+// "shop.kith.com" -> "kith", "www.amazon.co.uk" -> "amazon"
+function domainLabel(hostname) {
+  if (/^[\d.]+$|^\[|^localhost$/i.test(hostname)) return hostname; // IP addresses / local testing
+  const parts = hostname.toLowerCase().replace(/^www\d?\./, '').split('.');
+  if (parts.length >= 3 && /^(co|com|org|net|ac|gov)$/.test(parts[parts.length - 2])) return parts[parts.length - 3];
+  return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+}
+
+function cleanSiteName(name, title) {
+  if (!name) return null;
+  let n = decodeEntities(String(name)).replace(/\s+/g, ' ').trim();
+  n = n.replace(/\.(com|co\.uk|net|shop|store)$/i, '').replace(/\s*[|–—-]\s*(official\s+)?(site|store|online store|shop).*$/i, '');
+  if (!n || n.length > 40 || (title && n === title)) return null;
+  return n;
+}
+
+export function merchantFromUrl(url) {
+  try {
+    const label = domainLabel(new URL(url).hostname);
+    return KNOWN_MERCHANTS[label] || label.charAt(0).toUpperCase() + label.slice(1);
+  } catch {
+    return null;
+  }
+}
+
+// Best guess at the store's display name for a page.
+export function detectMerchant(url, { siteName: pageSiteName, title } = {}) {
+  try {
+    const label = domainLabel(new URL(url).hostname);
+    if (KNOWN_MERCHANTS[label]) return KNOWN_MERCHANTS[label];
+  } catch {
+    return null;
+  }
+  return cleanSiteName(pageSiteName, title) || merchantFromUrl(url);
+}
+
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
 function decodeEntities(s) {
   return s
@@ -178,7 +228,9 @@ function fromJsonLd(html) {
     if (!offer && Array.isArray(product.hasVariant)) {
       offer = offerPrice(product.hasVariant.map((v) => v.offers).flat().filter(Boolean));
     }
+    const seller = [product.offers].flat().find((o) => o?.seller?.name)?.seller?.name;
     const result = {
+      siteName: seller ? String(seller) : null,
       title: product.name ? decodeEntities(String(product.name)) : null,
       image: firstImage(product.image),
       price: offer?.price ?? null,
@@ -198,6 +250,7 @@ function fromMeta(html) {
   );
   return {
     title: meta['og:title'] || meta['twitter:title'] || null,
+    siteName: meta['og:site_name'] || meta['application-name'] || meta['apple-mobile-web-app-title'] || null,
     image: meta['og:image'] || meta['og:image:secure_url'] || meta['twitter:image'] || null,
     price,
     currency:
@@ -286,6 +339,8 @@ export function extractFromHtml(html, url) {
   const priceSource = parts.find((p) => p?.price)?.source ?? null;
   const data = merge(...parts, { title: titleTag(html) });
   data.source = priceSource;
+  data.merchant = detectMerchant(url, data);
+  delete data.siteName;
   data.image = absolutize(data.image, url);
   if (!data.currency && data.price) data.currency = guessCurrency(html.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/)?.[1]);
   return data;

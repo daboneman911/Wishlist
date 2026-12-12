@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, normalize, extname } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { normalizeUrl, extractUrl, siteName } from './scraper.js';
+import { normalizeUrl, extractUrl, siteName, merchantFromUrl } from './scraper.js';
 import { refreshItem } from './tracker.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -104,7 +104,8 @@ export function createServer(db, config) {
     if (!pending.has(id)) pending.set(id, refreshItem(db, id, config).finally(() => pending.delete(id)));
     return pending.get(id);
   };
-  const withHistory = (item) => item && { ...item, history: db.history(item.id) };
+  const withHistory = (item) =>
+    item && { ...item, merchant: item.merchant || merchantFromUrl(item.url), history: db.history(item.id) };
 
   async function addItem(body) {
     const raw = body.url || extractUrl(body.text) || extractUrl(body.title);
@@ -122,7 +123,7 @@ export function createServer(db, config) {
     }
     // Shared "title" is often the page title; keep it only if it isn't just the URL.
     const title = body.title && !/^https?:\/\//.test(body.title) ? String(body.title).slice(0, 300) : null;
-    const item = db.insert(url, title, siteName(url), body.notes ? String(body.notes).slice(0, 2000) : null);
+    const item = db.insert(url, title, siteName(url), merchantFromUrl(url), body.notes ? String(body.notes).slice(0, 2000) : null);
     // Wait briefly for the first price check so the share sheet can show a result.
     const result = await Promise.race([refresh(item.id), new Promise((r) => setTimeout(() => r(null), 25000))]);
     return { status: 201, body: withHistory(result || db.get(item.id)) };
@@ -146,7 +147,7 @@ export function createServer(db, config) {
     if (parts[1] === 'session') return send(res, 200, { ok: true, authRequired: Boolean(config.token) });
 
     if (parts[1] === 'refresh-all' && method === 'POST') {
-      const items = db.list();
+      const items = db.list().filter((i) => !i.purchased_at);
       (async () => {
         for (const it of items) await refresh(it.id).catch(() => {});
       })();
@@ -177,6 +178,15 @@ export function createServer(db, config) {
         const body = await readJson(req);
         const fields = {};
         if ('title' in body) fields.title = String(body.title || '').slice(0, 300) || null;
+        if ('merchant' in body) {
+          const merchant = String(body.merchant || '').trim().slice(0, 60);
+          // Blank resets to automatic detection on the next price check.
+          fields.merchant = merchant || merchantFromUrl(item.url);
+          fields.merchant_locked = merchant ? 1 : 0;
+        }
+        if ('purchased' in body) {
+          fields.purchased_at = body.purchased ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
+        }
         if ('notes' in body) fields.notes = String(body.notes || '').slice(0, 2000) || null;
         if ('target_price' in body) fields.target_price = numOrNull(body.target_price);
         if ('price' in body) {

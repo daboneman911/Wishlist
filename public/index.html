@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Wishlist</title>
+  <meta name="theme-color" content="#1f6f5c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Wishlist</h1>
+    <button id="refresh-all" class="ghost" title="Check all prices now">↻ Check prices</button>
+  </header>
+
+  <main>
+    <section id="login" hidden>
+      <form id="login-form" class="card">
+        <h2>Sign in</h2>
+        <p>Enter the access code you set as <code>WISHLIST_TOKEN</code> on the server.</p>
+        <input name="token" type="password" placeholder="Access code" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+        <p class="error" id="login-error"></p>
+      </form>
+    </section>
+
+    <section id="app" hidden>
+      <div id="toast" role="status" hidden></div>
+
+      <form id="add-form" class="card add">
+        <input name="url" type="url" inputmode="url" placeholder="Paste a product link…" required>
+        <button type="submit">Add</button>
+      </form>
+
+      <div class="toolbar">
+        <span id="summary"></span>
+        <select id="sort" aria-label="Sort">
+          <option value="new">Newest</option>
+          <option value="drop">Biggest drop</option>
+          <option value="price-asc">Price: low → high</option>
+          <option value="price-desc">Price: high → low</option>
+        </select>
+      </div>
+
+      <ul id="items"></ul>
+      <p id="empty" hidden>Nothing here yet. Share a product page to this app, or paste a link above.</p>
+    </section>
+  </main>
+
+  <dialog id="edit">
+    <form method="dialog" id="edit-form">
+      <h2>Edit item</h2>
+      <label>Name <input name="title"></label>
+      <label>Alert me when the price is at or below <input name="target_price" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      <label>Current price (manual override) <input name="price" type="number" step="0.01" min="0" inputmode="decimal"></label>
+      <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <div class="row">
+        <button value="delete" class="danger">Delete</button>
+        <span class="spacer"></span>
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="item-tpl">
+    <li class="item card">
+      <a class="thumb" target="_blank" rel="noopener"><img alt="" loading="lazy"></a>
+      <div class="info">
+        <a class="title" target="_blank" rel="noopener"></a>
+        <div class="meta"></div>
+        <div class="price-row">
+          <span class="price"></span>
+          <span class="change"></span>
+        </div>
+        <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="status"></div>
+        <div class="notes"></div>
+      </div>
+      <div class="actions">
+        <button class="ghost refresh" title="Check price now">↻</button>
+        <button class="ghost edit" title="Edit">✎</button>
+      </div>
+    </li>
+  </template>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

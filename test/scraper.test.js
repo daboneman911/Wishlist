@@ -1,0 +1,79 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePrice, normalizeUrl, extractUrl, extractFromHtml } from '../src/scraper.js';
+
+test('parsePrice handles common formats', () => {
+  assert.equal(parsePrice('$1,299.99'), 1299.99);
+  assert.equal(parsePrice('1.299,99 €'), 1299.99);
+  assert.equal(parsePrice('12,99'), 12.99);
+  assert.equal(parsePrice('1,299'), 1299);
+  assert.equal(parsePrice('£45'), 45);
+  assert.equal(parsePrice(19.5), 19.5);
+  assert.equal(parsePrice('0'), null);
+  assert.equal(parsePrice('Free'), null);
+  assert.equal(parsePrice(null), null);
+});
+
+test('normalizeUrl strips tracking and canonicalises Amazon', () => {
+  assert.equal(
+    normalizeUrl('https://shop.example.com/p/123?utm_source=x&color=red&fbclid=abc#reviews'),
+    'https://shop.example.com/p/123?color=red'
+  );
+  assert.equal(
+    normalizeUrl('https://www.amazon.com/Some-Product-Name/dp/b0abc12345/ref=sr_1_3?keywords=x&qid=1'),
+    'https://www.amazon.com/dp/B0ABC12345'
+  );
+  assert.throws(() => normalizeUrl('javascript:alert(1)'));
+});
+
+test('extractUrl finds a link in shared text', () => {
+  assert.equal(extractUrl('Look at this! https://example.com/item/9. So cool'), 'https://example.com/item/9');
+  assert.equal(extractUrl('no link here'), null);
+});
+
+test('extracts from JSON-LD Product', () => {
+  const html = `<html><head><title>Page</title>
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage"},
+      {"@type":"Product","name":"Trail Shoe &amp; Co","image":["/img/shoe.jpg"],
+       "offers":[{"@type":"Offer","price":"129.00","priceCurrency":"USD","availability":"https://schema.org/InStock"},
+                 {"@type":"Offer","price":"99.00","priceCurrency":"USD","availability":"https://schema.org/OutOfStock"}]}]}
+    </script></head></html>`;
+  const d = extractFromHtml(html, 'https://shop.example.com/shoe');
+  assert.equal(d.title, 'Trail Shoe & Co');
+  assert.equal(d.price, 129);
+  assert.equal(d.currency, 'USD');
+  assert.equal(d.image, 'https://shop.example.com/img/shoe.jpg');
+  assert.equal(d.source, 'json-ld');
+});
+
+test('extracts from AggregateOffer', () => {
+  const html = `<script type="application/ld+json">{"@type":"Product","name":"Lamp","offers":{"@type":"AggregateOffer","lowPrice":"49.5","priceCurrency":"EUR"}}</script>`;
+  const d = extractFromHtml(html, 'https://x.example/lamp');
+  assert.equal(d.price, 49.5);
+  assert.equal(d.currency, 'EUR');
+});
+
+test('falls back to OpenGraph meta tags', () => {
+  const html = `<meta property="og:title" content="Desk Chair"><meta property="og:image" content="https://cdn.example/c.jpg">
+    <meta property="product:price:amount" content="249.00"><meta property="product:price:currency" content="GBP">`;
+  const d = extractFromHtml(html, 'https://x.example/chair');
+  assert.deepEqual([d.title, d.price, d.currency, d.source], ['Desk Chair', 249, 'GBP', 'meta']);
+});
+
+test('falls back to microdata', () => {
+  const html = `<title>Mug | Store</title><span itemprop="price" content="14.99">$14.99</span><meta itemprop="priceCurrency" content="USD">`;
+  const d = extractFromHtml(html, 'https://x.example/mug');
+  assert.equal(d.price, 14.99);
+  assert.equal(d.title, 'Mug | Store');
+});
+
+test('extracts Amazon buy-box price', () => {
+  const html = `<span id="productTitle">   Noise Cancelling Headphones   </span>
+    <img id="landingImage" data-old-hires="https://m.media-amazon.com/h.jpg" src="x.jpg">
+    <div id="corePriceDisplay_desktop_feature_div"><span class="a-price"><span class="a-offscreen">$278.00</span></span></div>`;
+  const d = extractFromHtml(html, 'https://www.amazon.com/dp/B0ABC12345');
+  assert.equal(d.title, 'Noise Cancelling Headphones');
+  assert.equal(d.price, 278);
+  assert.equal(d.currency, 'USD');
+  assert.equal(d.image, 'https://m.media-amazon.com/h.jpg');
+});

@@ -99,27 +99,58 @@ fi
 echo "Running on this Pi at http://localhost:$PORT"
 
 # ---------- 4. Private HTTPS address with Tailscale ----------
+# Never changes anything Tailscale already serves (e.g. Home Assistant on 443),
+# and never touches the Pi's DNS settings (important when Pi-hole runs here).
 if ! command -v tailscale >/dev/null 2>&1; then
   step "Installing Tailscale"
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
 if ! tailscale status >/dev/null 2>&1; then
   step "Connect this Pi to your Tailscale account: open the link below and sign in"
-  tailscale up
+  # --accept-dns=false keeps the Pi's own DNS (and Pi-hole, if installed) untouched.
+  tailscale up --accept-dns=false
 fi
-step "Turning on the HTTPS address (if asked, open the link to enable HTTPS for your account)"
-tailscale serve --bg "$PORT" || {
-  echo "Couldn't turn on HTTPS. Enable it at https://login.tailscale.com/admin/dns (MagicDNS + HTTPS Certificates), then run this script again."
+
+# Pick the HTTPS port: reuse the one already pointing at Wishlist, else 443 if
+# nothing is served yet, else the first free port from 8443, 9443, ...
+LOCAL_PORTS="$(ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -u | tr '\n' ' ')"
+read -r HTTPS_PORT ALREADY <<<"$(tailscale serve status --json 2>/dev/null | APP_PORT="$PORT" LOCAL_PORTS="$LOCAL_PORTS" node -e '
+  let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+    const cfg = s.trim() ? JSON.parse(s) : {};
+    const app = new RegExp(`(127\\.0\\.0\\.1|localhost):${process.env.APP_PORT}/?$`);
+    for (const [host, web] of Object.entries(cfg.Web || {})) {
+      for (const h of Object.values(web.Handlers || {})) {
+        if (app.test(h.Proxy || "")) return console.log(host.split(":").pop(), "yes");
+      }
+    }
+    const used = new Set([...Object.keys(cfg.TCP || {}), ...process.env.LOCAL_PORTS.split(" ")]);
+    if (!Object.keys(cfg.TCP || {}).length) return console.log(443, "no");
+    for (const p of [8443, 9443, 7443, 6443, 5443]) if (!used.has(String(p))) return console.log(p, "no");
+    console.log("none", "no");
+  });')"
+if [ -z "$HTTPS_PORT" ] || [ "$HTTPS_PORT" = "none" ]; then
+  echo "Couldn't find a free HTTPS port for Tailscale. Your other Tailscale settings were left alone."
   exit 1
-}
+fi
+if [ "$ALREADY" = "yes" ]; then
+  step "Tailscale is already serving Wishlist on port $HTTPS_PORT"
+else
+  step "Adding a private HTTPS address on port $HTTPS_PORT (if asked, open the link to enable HTTPS for your account)"
+  tailscale serve --bg --https="$HTTPS_PORT" "http://127.0.0.1:$PORT" || {
+    echo "Couldn't turn on HTTPS. Enable it at https://login.tailscale.com/admin/dns (MagicDNS + HTTPS Certificates), then run this script again."
+    exit 1
+  }
+fi
 DNS_NAME="$(tailscale status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).Self.DNSName.replace(/\.$/,"")))')"
+URL="https://$DNS_NAME"
+[ "$HTTPS_PORT" = "443" ] || URL="$URL:$HTTPS_PORT"
 
 cat <<EOF
 
 ────────────────────────────────────────────────────────────
   ✅ Wishlist is ready
 
-  Address:      https://$DNS_NAME
+  Address:      $URL
   Access code:  $TOKEN
 
   On your phone:

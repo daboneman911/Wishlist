@@ -24,7 +24,9 @@ cd ~/wishlist
 sudo ./deploy/pi-setup.sh
 ```
 
-The script installs Node.js 22 (if needed), creates your access code, and sets the app to run in the background and restart on boot. If Tailscale already serves something on the Pi (e.g. Home Assistant), it leaves that alone and gives the wishlist its own port, e.g. `https://raspberrypi.tail1234.ts.net:8443`. It never changes the Pi's DNS settings, so Pi-hole is unaffected. It also installs [Tailscale](https://tailscale.com), which gives the Pi a private HTTPS address like `https://raspberrypi.tail1234.ts.net` that only your own devices can open. At the end it prints the address and your access code.
+The script installs Node.js 22 (if needed), creates your access code, and sets the app to run in the background and restart on boot. It also installs [Tailscale](https://tailscale.com), which gives the Pi a private HTTPS address like `https://raspberrypi.tail1234.ts.net` that only your own devices can open.
+
+It's safe alongside other things on the Pi. If Tailscale already serves something (e.g. Home Assistant), the wishlist gets its own port, e.g. `https://raspberrypi.tail1234.ts.net:8443`. It never changes the Pi's DNS settings, so Pi-hole is unaffected. If another app already uses port 3000, the wishlist picks a free port. At the end it prints the address and your access code.
 
 - When it asks, open the Tailscale link and sign in (a free account). If it asks you to enable HTTPS, open that link too.
 - On your phone, install the **Tailscale** app and sign in with the same account. You need it running to reach the wishlist.

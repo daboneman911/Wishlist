@@ -47,6 +47,12 @@ if [ -f "$ENV_FILE" ]; then
   step "Keeping existing settings in .env"
 else
   step "Creating settings and a new access code"
+  # Use 3000 unless another app (Grafana, AdGuard, …) already has it.
+  IN_USE=" $(ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -u | tr '\n' ' ') "
+  for p in 3000 3010 3080 3333 8090 8095; do
+    case "$IN_USE" in *" $p "*) continue ;; esac
+    PORT=$p; break
+  done
   TOKEN="$(node -e 'console.log(require("crypto").randomBytes(9).toString("base64url"))')"
   cat > "$ENV_FILE" <<EOF
 # Access code for the app and the iPhone share shortcut.
@@ -88,12 +94,19 @@ systemctl daemon-reload
 systemctl enable wishlist >/dev/null 2>&1
 systemctl restart wishlist
 
+# Make sure it's really Wishlist answering, not another app on the same port.
+is_wishlist() { curl -s "http://127.0.0.1:$PORT/manifest.webmanifest" 2>/dev/null | grep -q '"short_name": "Wishlist"'; }
 for _ in $(seq 1 15); do
-  curl -s -o /dev/null "http://localhost:$PORT/" && break
+  is_wishlist && systemctl is-active --quiet wishlist && break
   sleep 1
 done
-if ! curl -s -o /dev/null "http://localhost:$PORT/"; then
-  echo "The app didn't start. See what went wrong with:  journalctl -u wishlist -n 50"
+if ! is_wishlist || ! systemctl is-active --quiet wishlist; then
+  echo "Wishlist didn't start on port $PORT."
+  if curl -s -o /dev/null "http://127.0.0.1:$PORT/"; then
+    echo "Another app is already using port $PORT. Change PORT in $ENV_FILE to a free port (e.g. 3010) and run this script again."
+  else
+    echo "See what went wrong with:  journalctl -u wishlist -n 50"
+  fi
   exit 1
 fi
 echo "Running on this Pi at http://localhost:$PORT"

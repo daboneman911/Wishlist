@@ -41,6 +41,7 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
   if (data.image) fields.image = data.image;
   // Keep a merchant name the user typed; otherwise use the best detected one.
   if (data.merchant && !item.merchant_locked) fields.merchant = data.merchant;
+  if (data.brand && !item.brand_locked) fields.brand = String(data.brand).slice(0, 60);
   if (data.available != null) fields.available = data.available ? 1 : 0;
 
   if (data.price) {

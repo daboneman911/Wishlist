@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl } from '../src/scraper.js';
+import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl, guessBrand } from '../src/scraper.js';
 
 test('parsePrice handles common formats', () => {
   assert.equal(parsePrice('$1,299.99'), 1299.99);
@@ -95,4 +95,21 @@ test('extractFromHtml reports merchant from og:site_name', () => {
     <meta property="product:price:amount" content="650">`;
   assert.equal(extractFromHtml(html, 'https://www.aimeleondore.com/products/coat').merchant, 'Aimé Leon Dore');
   assert.equal(extractFromHtml(html.replace('Aimé Leon Dore', 'Tiny Label Co'), 'https://tinylabel.example/p').merchant, 'Tiny Label Co');
+});
+
+test('detects brand from JSON-LD, meta, title and single-brand stores', () => {
+  const ld = (brand) =>
+    `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Kobe 3', brand, offers: { price: 200 } })}</script>`;
+  assert.equal(extractFromHtml(ld({ '@type': 'Brand', name: 'NIKE' }), 'https://kith.com/products/x').brand, 'Nike');
+  assert.equal(extractFromHtml(ld('Jordan'), 'https://kith.com/products/x').brand, 'Jordan');
+  assert.equal(extractFromHtml(ld([{ name: 'New Balance' }]), 'https://kith.com/products/x').brand, 'New Balance');
+  assert.equal(
+    extractFromHtml('<meta property="product:brand" content="Salomon"><meta property="og:price:amount" content="150">', 'https://shop.example/p').brand,
+    'Salomon'
+  );
+  assert.equal(guessBrand('Nike Kobe 3 Low Protro - Total Orange', 'https://kith.com/products/x'), 'Nike');
+  assert.equal(guessBrand('Air Jordan 11 Retro OG', 'https://shop.example/p'), 'Jordan');
+  assert.equal(guessBrand('Online Exclusive Tee', 'https://shop.example/p'), null);
+  assert.equal(guessBrand('Onitsuka Tiger Mexico 66', 'https://shop.example/p'), 'Onitsuka Tiger');
+  assert.equal(guessBrand('Something', 'https://www.nike.com/t/x'), 'Nike');
 });

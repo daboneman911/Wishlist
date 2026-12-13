@@ -42,6 +42,14 @@ function timeAgo(sqlDate) {
   }
 }
 
+function shortDate(sqlDate) {
+  if (!sqlDate) return '';
+  const d = new Date(sqlDate.replace(' ', 'T') + 'Z');
+  const opts = { month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString(undefined, opts);
+}
+
 let toastTimer;
 function toast(message, { error = false, undo = null, ms = 5000 } = {}) {
   const el = $('#toast');
@@ -80,29 +88,66 @@ function sparkline(svg, history) {
 const visibleItems = () => items.filter((i) => !pendingDeletes.has(i.id));
 const inView = (i) => (view === 'purchased' ? Boolean(i.purchased_at) : !i.purchased_at);
 
+const sqlTime = (d) => (d ? new Date(d.replace(' ', 'T') + 'Z').getTime() : 0);
+const sameName = (a, b) => (a || '').localeCompare(b || '', undefined, { sensitivity: 'base' }) === 0;
+const byName = (a, b) => (a || '\uffff').localeCompare(b || '\uffff', undefined, { sensitivity: 'base' });
+
+function addedInRange(item, range) {
+  if (!range) return true;
+  const t = sqlTime(item.created_at);
+  if (range === 'today') {
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    return t >= midnight.getTime();
+  }
+  const cutoff = Date.now() - (range === 'older' ? 90 : Number(range)) * 86400000;
+  return range === 'older' ? t < cutoff : t >= cutoff;
+}
+
 function filtered() {
   const merchant = $('#merchant-filter').value;
-  const list = visibleItems().filter((i) => inView(i) && (!merchant || i.merchant === merchant));
+  const brand = $('#brand-filter').value;
+  const range = $('#date-filter').value;
+  const list = visibleItems().filter(
+    (i) => inView(i) && (!merchant || i.merchant === merchant) && (!brand || sameName(i.brand, brand)) && addedInRange(i, range)
+  );
   const drop = (i) => (i.original_price && i.price ? (i.price - i.original_price) / i.original_price : 0);
   const sorters = {
-    new: () => 0,
+    new: (a, b) => sqlTime(b.created_at) - sqlTime(a.created_at) || b.id - a.id,
+    old: (a, b) => sqlTime(a.created_at) - sqlTime(b.created_at) || a.id - b.id,
     drop: (a, b) => drop(a) - drop(b),
     'price-asc': (a, b) => (a.price ?? Infinity) - (b.price ?? Infinity),
     'price-desc': (a, b) => (b.price ?? -1) - (a.price ?? -1),
-    store: (a, b) => (a.merchant || '').localeCompare(b.merchant || '', undefined, { sensitivity: 'base' }),
+    store: (a, b) => byName(a.merchant, b.merchant),
+    brand: (a, b) => byName(a.brand, b.brand),
   };
-  return list.sort(sorters[$('#sort').value]);
+  return list.sort(sorters[$('#sort').value] || sorters.new);
 }
 
-function renderMerchantFilter() {
-  const select = $('#merchant-filter');
+// Fills a filter dropdown with the names in the current tab, with counts. Names differing only in case are merged.
+function renderNameFilter(select, allLabel, key) {
   const current = select.value;
   const counts = new Map();
-  for (const i of visibleItems().filter(inView)) if (i.merchant) counts.set(i.merchant, (counts.get(i.merchant) || 0) + 1);
-  const names = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  select.replaceChildren(new Option('All stores', ''), ...names.map((n) => new Option(`${n} (${counts.get(n)})`, n)));
+  for (const i of visibleItems().filter(inView)) {
+    if (!i[key]) continue;
+    const name = [...counts.keys()].find((n) => sameName(n, i[key])) ?? i[key];
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const names = [...counts.keys()].sort(byName);
+  select.replaceChildren(new Option(allLabel, ''), ...names.map((n) => new Option(`${n} (${counts.get(n)})`, n)));
   select.value = counts.has(current) ? current : '';
-  select.hidden = names.length < 2 && !select.value;
+}
+
+function renderFilters() {
+  renderNameFilter($('#merchant-filter'), 'All stores', 'merchant');
+  renderNameFilter($('#brand-filter'), 'All brands', 'brand');
+  const anyActive = ['#merchant-filter', '#brand-filter', '#date-filter'].map((sel) => {
+    const el = $(sel);
+    el.classList.toggle('active', Boolean(el.value));
+    return Boolean(el.value);
+  });
+  $('#clear-filters').hidden = !anyActive.some(Boolean);
+  $('.filters').hidden = !visibleItems().some(inView);
 }
 
 function render() {
@@ -112,15 +157,19 @@ function render() {
     $('.count', tab).textContent = n ? `(${n})` : '';
     tab.classList.toggle('active', tab.dataset.view === view);
   }
-  renderMerchantFilter();
+  renderFilters();
 
   const list = filtered();
   const ul = $('#items');
   ul.innerHTML = '';
   const empty = $('#empty');
   empty.hidden = list.length > 0;
-  empty.textContent =
-    view === 'purchased' ? 'Nothing marked as purchased yet.' : 'Nothing here yet. Share a product page to this app, or paste a link above.';
+  const hasAny = visibleItems().some(inView);
+  empty.textContent = hasAny
+    ? 'No items match these filters.'
+    : view === 'purchased'
+      ? 'Nothing marked as purchased yet.'
+      : 'Nothing here yet. Share a product page to this app, or paste a link above.';
 
   const total = list.reduce((sum, i) => sum + (i.price || 0), 0);
   $('#summary').textContent = list.length ? `${list.length} item${list.length > 1 ? 's' : ''} · ${money(total, list.find((i) => i.currency)?.currency)}` : '';
@@ -134,11 +183,12 @@ function render() {
     else $('.thumb', li).classList.add('placeholder');
     img.onerror = () => $('.thumb', li).classList.add('placeholder');
 
-    $('.merchant', li).textContent = item.merchant || item.site || '';
+    const store = item.merchant || item.site || '';
+    $('.merchant', li).textContent = item.brand && !sameName(item.brand, store) ? `${store} · ${item.brand}` : store;
     $('.title', li).textContent = item.title || item.url;
     $('.meta', li).textContent = item.purchased_at
       ? `Purchased ${timeAgo(item.purchased_at)}`
-      : [item.merchant ? '' : item.site, `checked ${timeAgo(item.last_checked)}`].filter(Boolean).join(' · ');
+      : [item.merchant ? '' : item.site, `added ${shortDate(item.created_at)}`, `checked ${timeAgo(item.last_checked)}`].filter(Boolean).join(' · ');
     $('.price', li).textContent = money(item.price, item.currency);
 
     const change = $('.change', li);
@@ -309,6 +359,7 @@ function openEdit(item) {
   const f = $('#edit-form').elements;
   f.title.value = item.title || '';
   f.merchant.value = item.merchant || '';
+  f.brand.value = item.brand || '';
   f.target_price.value = item.target_price ?? '';
   f.price.value = '';
   f.price.placeholder = item.price != null ? String(item.price) : '';
@@ -328,6 +379,7 @@ $('#edit').addEventListener('close', async () => {
   try {
     const body = { title: f.title.value, notes: f.notes.value, target_price: f.target_price.value };
     if (f.merchant.value.trim() !== (item.merchant || '')) body.merchant = f.merchant.value;
+    if (f.brand.value.trim() !== (item.brand || '')) body.brand = f.brand.value;
     if (f.price.value) body.price = f.price.value;
     replaceItem(await api(`/api/items/${item.id}`, { method: 'PATCH', body }));
     render();
@@ -387,7 +439,11 @@ for (const tab of document.querySelectorAll('.tab')) {
   });
 }
 $('#sort').addEventListener('change', render);
-$('#merchant-filter').addEventListener('change', render);
+for (const sel of ['#merchant-filter', '#brand-filter', '#date-filter']) $(sel).addEventListener('change', render);
+$('#clear-filters').addEventListener('click', () => {
+  for (const sel of ['#merchant-filter', '#brand-filter', '#date-filter']) $(sel).value = '';
+  render();
+});
 
 // Handles links arriving from the Android share sheet (Web Share Target → /share?url=&title=&text=).
 async function handleShare() {

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, normalize, extname } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { normalizeUrl, extractUrl, siteName, merchantFromUrl } from './scraper.js';
+import { normalizeUrl, extractUrl, siteName, merchantFromUrl, guessBrand } from './scraper.js';
 import { refreshItem } from './tracker.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -105,7 +105,12 @@ export function createServer(db, config) {
     return pending.get(id);
   };
   const withHistory = (item) =>
-    item && { ...item, merchant: item.merchant || merchantFromUrl(item.url), history: db.history(item.id) };
+    item && {
+      ...item,
+      merchant: item.merchant || merchantFromUrl(item.url),
+      brand: item.brand || guessBrand(item.title, item.url),
+      history: db.history(item.id),
+    };
 
   async function addItem(body) {
     const raw = body.url || extractUrl(body.text) || extractUrl(body.title);
@@ -183,6 +188,12 @@ export function createServer(db, config) {
           // Blank resets to automatic detection on the next price check.
           fields.merchant = merchant || merchantFromUrl(item.url);
           fields.merchant_locked = merchant ? 1 : 0;
+        }
+        if ('brand' in body) {
+          const brand = String(body.brand || '').trim().slice(0, 60);
+          // Blank resets to automatic detection.
+          fields.brand = brand || null;
+          fields.brand_locked = brand ? 1 : 0;
         }
         if ('purchased' in body) {
           fields.purchased_at = body.purchased ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;

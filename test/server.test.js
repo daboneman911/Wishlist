@@ -9,7 +9,7 @@ let shopPrice = '59.99';
 const shop = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
   res.end(`<html><head><title>Fake Shop</title><meta property="og:site_name" content="Kettle Co">
-    <script type="application/ld+json">{"@type":"Product","name":"Blue Kettle","image":"/k.png",
+    <script type="application/ld+json">{"@type":"Product","name":"Blue Kettle","image":"/k.png","brand":{"@type":"Brand","name":"Stagg"},
     "offers":{"@type":"Offer","price":"${shopPrice}","priceCurrency":"USD"}}</script></head></html>`);
 });
 
@@ -84,6 +84,16 @@ test('add item from shared text, track price changes, dedupe', async () => {
   assert.equal((await res.json()).merchant, '127.0.0.1');
   res = await call(`/api/items/${item.id}/refresh`, { method: 'POST' });
   assert.equal((await res.json()).merchant, 'Kettle Co');
+
+  // Brand is detected, can be overridden, and blank goes back to automatic.
+  assert.equal((await (await call(`/api/items/${item.id}`)).json()).brand, 'Stagg');
+  res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { brand: 'Fellow' } });
+  assert.equal((await res.json()).brand, 'Fellow');
+  res = await call(`/api/items/${item.id}/refresh`, { method: 'POST' });
+  assert.equal((await res.json()).brand, 'Fellow');
+  await call(`/api/items/${item.id}`, { method: 'PATCH', body: { brand: '' } });
+  res = await call(`/api/items/${item.id}/refresh`, { method: 'POST' });
+  assert.equal((await res.json()).brand, 'Stagg');
 
   // Mark as purchased and back.
   res = await call(`/api/items/${item.id}`, { method: 'PATCH', body: { purchased: true } });

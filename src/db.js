@@ -41,6 +41,8 @@ export function openDb(file) {
   const cols = new Set(db.prepare('PRAGMA table_info(items)').all().map((c) => c.name));
   if (!cols.has('merchant')) db.exec('ALTER TABLE items ADD COLUMN merchant TEXT');
   if (!cols.has('merchant_locked')) db.exec('ALTER TABLE items ADD COLUMN merchant_locked INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('brand')) db.exec('ALTER TABLE items ADD COLUMN brand TEXT');
+  if (!cols.has('brand_locked')) db.exec('ALTER TABLE items ADD COLUMN brand_locked INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('purchased_at')) db.exec('ALTER TABLE items ADD COLUMN purchased_at TEXT');
 
   const q = {

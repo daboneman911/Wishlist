@@ -44,14 +44,28 @@
       <div class="toolbar">
         <span id="summary"></span>
         <span class="spacer"></span>
+      </div>
+      <div class="filters">
         <select id="merchant-filter" aria-label="Filter by store"><option value="">All stores</option></select>
+        <select id="brand-filter" aria-label="Filter by brand"><option value="">All brands</option></select>
+        <select id="date-filter" aria-label="Filter by date added">
+          <option value="">Added: any time</option>
+          <option value="today">Added today</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 3 months</option>
+          <option value="older">Older than 3 months</option>
+        </select>
         <select id="sort" aria-label="Sort">
-          <option value="new">Newest</option>
+          <option value="new">Newest first</option>
+          <option value="old">Oldest first</option>
           <option value="drop">Biggest drop</option>
           <option value="price-asc">Price: low → high</option>
           <option value="price-desc">Price: high → low</option>
           <option value="store">Store A → Z</option>
+          <option value="brand">Brand A → Z</option>
         </select>
+        <button type="button" id="clear-filters" class="ghost" hidden>✕ Clear filters</button>
       </div>
 
       <ul id="items"></ul>
@@ -64,6 +78,7 @@
       <h2>Edit item</h2>
       <label>Name <input name="title"></label>
       <label>Store <input name="merchant" placeholder="Detected automatically"></label>
+      <label>Brand <input name="brand" placeholder="Detected automatically"></label>
       <label>Alert me when the price is at or below <input name="target_price" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label>Current price (manual override) <input name="price" type="number" step="0.01" min="0" inputmode="decimal"></label>
       <label>Notes <textarea name="notes" rows="3"></textarea></label>

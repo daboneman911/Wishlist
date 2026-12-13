@@ -125,10 +125,12 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .toolbar { gap: 8px; flex-wrap: wrap; }
 .toolbar #summary { white-space: nowrap; }
 .toolbar select { min-width: 0; max-width: 100%; }
-@media (max-width: 480px) {
-  .toolbar #summary { flex-basis: 100%; }
-  .toolbar .spacer { display: none; }
-  .toolbar select { flex: 1; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 2px 12px; }
+.filters select { width: 100%; min-width: 0; }
+.filters select.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#clear-filters { grid-column: 1 / -1; justify-self: start; padding: 2px 4px; font-size: 0.85rem; }
+@media (max-width: 600px) {
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .item.purchased { opacity: 0.75; }
@@ -161,3 +163,4 @@ dialog.sheet {
 #toast { display: flex; align-items: center; gap: 12px; }
 #toast[hidden] { display: none; }
 #toast .undo { color: inherit; text-decoration: underline; padding: 2px 4px; font-weight: 700; }
+.filters[hidden], #clear-filters[hidden] { display: none; }

@@ -95,6 +95,54 @@ export function detectMerchant(url, { siteName: pageSiteName, title } = {}) {
   return cleanSiteName(pageSiteName, title) || merchantFromUrl(url);
 }
 
+// Brands that often lead a product title, keyed by lowercase name -> display name.
+const KNOWN_BRANDS = Object.fromEntries(
+  [
+    'Nike', 'Jordan', 'adidas', 'New Balance', 'ASICS', 'Salomon', 'HOKA', 'On', 'Puma', 'Converse', 'Vans', 'Reebok', 'Saucony',
+    'Crocs', 'UGG', 'Timberland', 'Dr. Martens', 'Birkenstock', 'Clarks', 'Mizuno', 'Brooks', 'Under Armour', 'Stüssy', 'Carhartt WIP',
+    'Carhartt', 'The North Face', 'Patagonia', "Arc'teryx", 'Supreme', 'BAPE', 'Fear of God', 'Essentials', 'Aimé Leon Dore', 'Kith',
+    'Palace', 'Represent', 'Stone Island', 'C.P. Company', 'Moncler', 'Canada Goose', 'Ralph Lauren', 'Polo Ralph Lauren', 'Levi\'s',
+    'Champion', 'Uniqlo', 'Apple', 'Sony', 'Samsung', 'Bose', 'Yeezy', 'Maison Margiela', 'Rick Owens', 'Balenciaga', 'Gucci',
+    'Prada', 'Off-White', 'Golden Goose', 'Common Projects', 'Veja', 'Autry', 'Onitsuka Tiger', 'Merrell', 'Teva', 'lululemon',
+  ].map((b) => [b.toLowerCase(), b])
+);
+KNOWN_BRANDS['air jordan'] = 'Jordan';
+KNOWN_BRANDS['jordan brand'] = 'Jordan';
+KNOWN_BRANDS['the north face®'] = 'The North Face';
+
+// Stores that only sell their own brand.
+const BRAND_STORES = new Set([
+  'nike', 'adidas', 'newbalance', 'converse', 'vans', 'patagonia', 'thenorthface', 'apple', 'stussy', 'aimeleondore', 'fearofgod',
+  'bape', 'supremenewyork', 'lululemon', 'uniqlo', 'zara', 'hm', 'jcrew', 'aritzia',
+]);
+
+function cleanBrand(name) {
+  if (name == null) return null;
+  const raw = typeof name === 'object' ? (Array.isArray(name) ? name[0]?.name ?? name[0] : name.name) : name;
+  if (raw == null || typeof raw === 'object') return null;
+  const n = decodeEntities(String(raw)).replace(/\s+/g, ' ').trim();
+  if (!n || n.length > 40 || /^(n\/?a|none|null|undefined|unknown|default|brand)$/i.test(n)) return null;
+  return KNOWN_BRANDS[n.toLowerCase()] || n;
+}
+
+// Brand guessed from the product title ("Nike Kobe 3…", "Air Jordan 11…") or from a single-brand store's URL.
+export function guessBrand(title, url) {
+  if (title) {
+    const t = decodeEntities(String(title)).toLowerCase();
+    const hit = Object.keys(KNOWN_BRANDS)
+      .filter((b) => t.startsWith(b) && !/[a-z0-9]/.test(t.charAt(b.length)))
+      .sort((a, b) => b.length - a.length)[0];
+    if (hit) return KNOWN_BRANDS[hit];
+  }
+  try {
+    const label = domainLabel(new URL(url).hostname);
+    if (BRAND_STORES.has(label)) return KNOWN_MERCHANTS[label] || null;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
 function decodeEntities(s) {
   return s
@@ -231,6 +279,7 @@ function fromJsonLd(html) {
     const seller = [product.offers].flat().find((o) => o?.seller?.name)?.seller?.name;
     const result = {
       siteName: seller ? String(seller) : null,
+      brand: cleanBrand(product.brand) || cleanBrand(product.manufacturer),
       title: product.name ? decodeEntities(String(product.name)) : null,
       image: firstImage(product.image),
       price: offer?.price ?? null,
@@ -251,6 +300,7 @@ function fromMeta(html) {
   return {
     title: meta['og:title'] || meta['twitter:title'] || null,
     siteName: meta['og:site_name'] || meta['application-name'] || meta['apple-mobile-web-app-title'] || null,
+    brand: cleanBrand(meta['product:brand'] || meta['og:brand'] || meta['brand']),
     image: meta['og:image'] || meta['og:image:secure_url'] || meta['twitter:image'] || null,
     price,
     currency:
@@ -302,6 +352,7 @@ async function fromShopify(url, fetchImpl) {
     image: p.featured_image ? (p.featured_image.startsWith('//') ? 'https:' + p.featured_image : p.featured_image) : null,
     price: typeof cents === 'number' ? cents / 100 : parsePrice(cents),
     available: v?.available ?? p.available,
+    brand: cleanBrand(p.vendor),
     source: 'shopify',
   };
 }
@@ -341,6 +392,7 @@ export function extractFromHtml(html, url) {
   data.source = priceSource;
   data.merchant = detectMerchant(url, data);
   delete data.siteName;
+  data.brand ??= guessBrand(data.title, url);
   data.image = absolutize(data.image, url);
   if (!data.currency && data.price) data.currency = guessCurrency(html.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/)?.[1]);
   return data;
@@ -387,6 +439,7 @@ export async function scrape(url, { fetchImpl = fetch } = {}) {
         data.title ??= shop.title;
         data.image ??= shop.image;
         data.available ??= shop.available;
+        if (shop.brand) data.brand = shop.brand;
         data.currency ??= html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] || null;
       }
     } catch {

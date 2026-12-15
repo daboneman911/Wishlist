@@ -54,6 +54,9 @@ export function openDb(file) {
   if (!cols.has('variants')) db.exec('ALTER TABLE items ADD COLUMN variants TEXT');
   // The size you want; price and stock then follow that size.
   if (!cols.has('size')) db.exec('ALTER TABLE items ADD COLUMN size TEXT');
+  // Colour name from the store, e.g. "Black/White"; color_locked when you typed it yourself.
+  if (!cols.has('color')) db.exec('ALTER TABLE items ADD COLUMN color TEXT');
+  if (!cols.has('color_locked')) db.exec('ALTER TABLE items ADD COLUMN color_locked INTEGER NOT NULL DEFAULT 0');
 
   const q = {
     all: db.prepare('SELECT * FROM items ORDER BY created_at DESC, id DESC'),

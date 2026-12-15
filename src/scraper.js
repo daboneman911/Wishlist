@@ -116,6 +116,13 @@ const BRAND_STORES = new Set([
   'bape', 'supremenewyork', 'lululemon', 'uniqlo', 'zara', 'hm', 'jcrew', 'aritzia',
 ]);
 
+function cleanColor(value) {
+  const raw = Array.isArray(value) ? value[0] : value && typeof value === 'object' ? value.name : value;
+  if (raw == null || typeof raw === 'object') return null;
+  const c = decodeEntities(String(raw)).replace(/\s+/g, ' ').trim();
+  return c && c.length <= 60 && !/^(n\/?a|none|default|multi ?colou?r)$/i.test(c) ? c : null;
+}
+
 function cleanBrand(name) {
   if (name == null) return null;
   const raw = typeof name === 'object' ? (Array.isArray(name) ? name[0]?.name ?? name[0] : name.name) : name;
@@ -209,6 +216,14 @@ export function sizedOffer(variants, size) {
 }
 
 const SIZE_OPTION = /size|taille|gr(ö|oe)(ß|ss)e|talla|taglia|maat/i;
+
+// The chosen variant's colour from Shopify product JSON.
+function shopifyColor(p, chosen) {
+  const names = (p.options || []).map((o) => (typeof o === 'string' ? o : o?.name) || '');
+  const idx = names.findIndex((n) => /colou?r|farbe|couleur/i.test(n));
+  if (idx < 0 || !chosen) return null;
+  return cleanColor(chosen[`option${idx + 1}`] ?? chosen.options?.[idx]);
+}
 
 // Sizes from Shopify product JSON, limited to the colour (or other options) of the chosen variant.
 function shopifyVariants(p, chosen) {
@@ -403,6 +418,7 @@ function fromJsonLd(html) {
       currency: offer?.currency ?? null,
       listPrice: offer?.listPrice ?? null,
       available: offer?.available,
+      color: cleanColor(product.color),
       variants: ldVariants(product),
       ids: ldIdentifiers(product),
       source: 'json-ld',
@@ -429,6 +445,7 @@ function fromMeta(html) {
     },
     price,
     listPrice: parsePrice(meta['product:original_price:amount'] ?? meta['og:original_price:amount']),
+    color: cleanColor(meta['product:color'] ?? meta['og:color']),
     currency:
       meta['product:price:currency'] || meta['og:price:currency'] || meta['pricecurrency'] || (price ? guessCurrency(meta['twitter:data1']) : null),
     source: 'meta',
@@ -483,6 +500,7 @@ async function fromShopify(url, fetchImpl) {
     price: typeof cents === 'number' ? cents / 100 : parsePrice(cents),
     available: v?.available ?? p.available,
     listPrice: compare ? (typeof compare === 'number' ? compare / 100 : parsePrice(compare)) : null,
+    color: shopifyColor(p, v),
     variants: shopifyVariants(p, v),
     brand: cleanBrand(p.vendor),
     ids: {
@@ -561,6 +579,11 @@ export function extractFromHtml(html, url) {
   data.brand ??= guessBrand(data.title, url);
   data.image = absolutize(data.image, url);
   if (!data.listPrice && data.price) data.listPrice = embeddedListPrice(html, data.price);
+  // Nike and similar apps describe the colour in their page data, e.g. "colorDescription":"Black/White".
+  if (!data.color) {
+    const selected = Math.max(0, html.indexOf('"selectedProduct"'));
+    data.color = cleanColor(html.slice(selected).match(/"colorDescription"\s*:\s*"([^"]{1,60})"/)?.[1]);
+  }
   if (!data.currency && data.price) data.currency = guessCurrency(html.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/)?.[1]);
   return data;
 }
@@ -608,6 +631,7 @@ export async function scrape(url, { fetchImpl = fetch } = {}) {
         data.available = shop.available ?? data.available;
         data.listPrice = shop.listPrice;
         if (shop.variants.length) data.variants = shop.variants;
+        if (shop.color) data.color = shop.color;
         if (shop.brand) data.brand = shop.brand;
         data.codes = [...new Set([...(data.codes || []), ...productCodes({ ...shop.ids, url: finalUrl })])].slice(0, 60);
         data.currency ??= html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] || null;

@@ -12,8 +12,34 @@ const otherShops = {
   '/another-kettle': { price: '30.00', gtin: '0099999999997', name: 'Red Kettle' },
   '/no-code-kettle': { price: '61.00', gtin: null, name: 'Kettle' },
 };
+// A Shopify sneaker store: sizes in two colours; the page's chosen colour is Black.
+let shoeSizes = { 9: [100, true], 10: [90, false], 11: [110, true] };
+const shoeJson = () => ({
+  title: 'Runner',
+  options: [{ name: 'Color' }, { name: 'Size' }],
+  variants: [
+    ...Object.entries(shoeSizes).map(([size, [price, available]], i) => ({
+      id: i + 1, option1: 'Black', option2: size, price: price * 100, available, compare_at_price: size === '10' ? 12000 : null,
+    })),
+    { id: 99, option1: 'White', option2: '10', price: 5000, available: true },
+  ],
+});
+const notifications = [];
+const notifier = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c)).on('end', () => {
+    notifications.push({ title: req.headers.title, body });
+    res.end('ok');
+  });
+});
+
 const shop = http.createServer((req, res) => {
+  if (req.url === '/products/runner.js') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify(shoeJson()));
+  }
   res.writeHead(200, { 'content-type': 'text/html' });
+  if (req.url === '/products/runner') return res.end('<html><head><script src="https://cdn.shopify.com/x.js"></script><title>Runner</title></head></html>');
   const other = otherShops[req.url];
   if (other) {
     const gtin = other.gtin ? `"gtin13":"${other.gtin}",` : '';
@@ -27,6 +53,7 @@ const shop = http.createServer((req, res) => {
 
 const TOKEN = 'secret-code';
 let app, base, shopUrl;
+const config = { token: TOKEN, notifyUrl: '' };
 const call = (path, { method = 'GET', body, token = TOKEN, headers = {} } = {}) =>
   fetch(base + path, {
     method,
@@ -36,13 +63,15 @@ const call = (path, { method = 'GET', body, token = TOKEN, headers = {} } = {}) 
 
 before(async () => {
   await new Promise((r) => shop.listen(0, r));
+  await new Promise((r) => notifier.listen(0, r));
   shopUrl = `http://127.0.0.1:${shop.address().port}/products/kettle`;
-  app = createServer(openDb(':memory:'), { token: TOKEN, notifyUrl: '' });
+  app = createServer(openDb(':memory:'), config);
   await new Promise((r) => app.listen(0, r));
   base = `http://127.0.0.1:${app.address().port}`;
 });
 after(() => {
   shop.close();
+  notifier.close();
   app.close();
 });
 
@@ -166,6 +195,37 @@ test('the same item at several stores', async () => {
 
   for (const i of all) await call(`/api/items/${i.id}`, { method: 'DELETE' });
   assert.deepEqual(await (await call('/api/items')).json(), []);
+});
+
+test('sizes: price and stock follow your size, with back-in-stock alerts', async () => {
+  const url = shopUrl.replace('/products/kettle', '/products/runner');
+  let item = await (await call('/api/items', { method: 'POST', body: { url } })).json();
+  const sizes = JSON.parse(item.variants);
+  assert.deepEqual(sizes.map((v) => v.name), ['9', '10', '11'], 'only the chosen colour');
+  assert.equal(item.price, 100, 'with no size picked: the cheapest size in stock');
+  assert.equal(item.available, 1);
+
+  // Picking a size switches price, stock and the regular (crossed-out) price at once.
+  item = await (await call(`/api/items/${item.id}`, { method: 'PATCH', body: { size: 'US 10' } })).json();
+  assert.deepEqual([item.size, item.price, item.available, item.list_price], ['US 10', 90, 0, 120]);
+
+  // Size 10 comes back in stock: one notification.
+  config.notifyUrl = `http://127.0.0.1:${notifier.address().port}/`;
+  shoeSizes = { ...shoeSizes, 10: [90, true] };
+  item = await (await call(`/api/items/${item.id}/refresh`, { method: 'POST' })).json();
+  assert.equal(item.available, 1);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].title, /Back in stock in size US 10/);
+  item = await (await call(`/api/items/${item.id}/refresh`, { method: 'POST' })).json();
+  assert.equal(notifications.length, 1, 'no repeat while it stays in stock');
+  config.notifyUrl = '';
+
+  // A size the store doesn't list counts as unavailable.
+  item = await (await call(`/api/items/${item.id}`, { method: 'PATCH', body: { size: '14' } })).json();
+  assert.equal(item.available, 0);
+  item = await (await call(`/api/items/${item.id}`, { method: 'PATCH', body: { size: '' } })).json();
+  assert.deepEqual([item.size, item.price, item.available], [null, 90, 1]);
+  await call(`/api/items/${item.id}`, { method: 'DELETE' });
 });
 
 test('exchange rates are optional', async () => {

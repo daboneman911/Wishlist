@@ -48,6 +48,12 @@ export function openDb(file) {
   if (!cols.has('group_id')) db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
   // Space-separated product codes (gtin:…, mpn:…, style:…) used to spot the same product elsewhere.
   if (!cols.has('codes')) db.exec('ALTER TABLE items ADD COLUMN codes TEXT');
+  // The store's regular price when the item is on sale (shown crossed out on the page).
+  if (!cols.has('list_price')) db.exec('ALTER TABLE items ADD COLUMN list_price REAL');
+  // JSON list of sizes at this store: [{ name, price, available, list_price }].
+  if (!cols.has('variants')) db.exec('ALTER TABLE items ADD COLUMN variants TEXT');
+  // The size you want; price and stock then follow that size.
+  if (!cols.has('size')) db.exec('ALTER TABLE items ADD COLUMN size TEXT');
 
   const q = {
     all: db.prepare('SELECT * FROM items ORDER BY created_at DESC, id DESC'),

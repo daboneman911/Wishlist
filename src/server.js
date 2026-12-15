@@ -4,7 +4,7 @@ import { join, normalize, extname } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { normalizeUrl, extractUrl, siteName, merchantFromUrl, guessBrand } from './scraper.js';
-import { refreshItem } from './tracker.js';
+import { refreshItem, offerFor, parseVariants } from './tracker.js';
 import { VERSION, BUILD } from './version.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -91,6 +91,24 @@ async function serveStatic(res, pathname) {
   } catch {
     throw new HttpError(404, 'Not found');
   }
+}
+
+// When the size changes, price and stock switch to that size straight away, using the sizes saved at the last check.
+const sqlNow = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+function sizeFields(db, item, fields) {
+  if (!('size' in fields) || fields.size === item.size) return {};
+  const variants = parseVariants(item);
+  if (!variants.length) return {};
+  const offer = offerFor(fields.size, variants, { price: item.price, available: item.available === 1 });
+  const out = { available: offer.available ? 1 : 0 };
+  out.list_price = offer.listPrice && offer.price && offer.listPrice > offer.price ? offer.listPrice : null;
+  if (offer.price != null && offer.price !== item.price) {
+    out.price = offer.price;
+    out.lowest_price = item.lowest_price == null ? offer.price : Math.min(item.lowest_price, offer.price);
+    out.last_changed = sqlNow();
+    db.addHistory(item.id, offer.price, item.currency);
+  }
+  return out;
 }
 
 function numOrNull(v) {
@@ -275,9 +293,11 @@ export function createServer(db, config) {
         }
         if ('notes' in body) fields.notes = String(body.notes || '').slice(0, 2000) || null;
         if ('target_price' in body) fields.target_price = numOrNull(body.target_price);
-        // Notes, target price and purchased state belong to the product, so they apply to every store's link.
-        const shared = Object.fromEntries(['notes', 'target_price', 'purchased_at'].filter((k) => k in fields).map((k) => [k, fields[k]]));
-        if (Object.keys(shared).length) for (const m of db.members(item)) if (m.id !== id) db.update(m.id, shared);
+        if ('size' in body) fields.size = String(body.size ?? '').trim().slice(0, 30) || null;
+        // Notes, target price, size and purchased state belong to the product, so they apply to every store's link.
+        const shared = Object.fromEntries(['notes', 'target_price', 'purchased_at', 'size'].filter((k) => k in fields).map((k) => [k, fields[k]]));
+        if (Object.keys(shared).length) for (const m of db.members(item)) if (m.id !== id) db.update(m.id, { ...shared, ...sizeFields(db, m, shared) });
+        Object.assign(fields, sizeFields(db, item, fields));
         if (body.ungroup) fields.group_id = null;
         if ('price' in body) {
           // Manual price entry (for sites that block automatic checks).

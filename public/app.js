@@ -43,9 +43,10 @@ function timeAgo(sqlDate) {
   }
 }
 
-function shortDate(sqlDate) {
-  if (!sqlDate) return '';
-  const d = new Date(sqlDate.replace(' ', 'T') + 'Z');
+// Takes a database date ("2026-12-14 10:00:00", UTC) or a timestamp in milliseconds.
+function shortDate(when) {
+  if (!when) return '';
+  const d = typeof when === 'number' ? new Date(when) : new Date(when.replace(' ', 'T') + 'Z');
   const opts = { month: 'short', day: 'numeric' };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
   return d.toLocaleDateString(undefined, opts);
@@ -131,6 +132,93 @@ function entries() {
 
 const inView = (e) => (view === 'purchased' ? Boolean(e.primary.purchased_at) : !e.primary.purchased_at);
 const namesOf = (e, key) => [...new Set(e.members.map((m) => m[key]).filter(Boolean))];
+
+// ---------- Sizes, sales and lows ----------
+
+const CLOTHING_SIZES = { 'xx-small': 'xxs', 'x-small': 'xs', small: 's', medium: 'm', large: 'l', 'x-large': 'xl', 'xx-large': 'xxl', 'xxx-large': 'xxxl' };
+const SIZE_ORDER = ['xxs', 'xs', 's', 'm', 'l', 'xl', 'xxl', 'xxxl'];
+// Same rules as the server's sizeKey(): "US 10", "10.0" and "M 10 / W 11.5" all match "10".
+function sizeKey(name) {
+  let s = String(name ?? '').toLowerCase().trim();
+  s = s.replace(/½/g, '.5').split('/')[0];
+  s = s.replace(/\b(size|us|men'?s|mens)\b/g, ' ').replace(/^\s*m\s+(?=\d)/, '').trim();
+  const word = s.replace(/\s+/g, '-');
+  if (CLOTHING_SIZES[word]) return CLOTHING_SIZES[word];
+  return s.replace(/[^0-9a-z.]/g, '').replace(/^(\d+)\.0$/, '$1');
+}
+const variantsOf = (m) => {
+  try {
+    return JSON.parse(m.variants || '[]');
+  } catch {
+    return [];
+  }
+};
+const variantFor = (m, size) => variantsOf(m).find((v) => sizeKey(v.name) === sizeKey(size));
+
+// Every size listed at any of the product's stores, in size order.
+function sizeChoices(entry) {
+  const sizes = new Map();
+  for (const m of entry.members) {
+    for (const v of variantsOf(m)) {
+      const key = sizeKey(v.name);
+      if (!key) continue;
+      const s = sizes.get(key) || { name: v.name, key, stores: 0, inStock: 0 };
+      s.stores++;
+      if (v.available) s.inStock++;
+      sizes.set(key, s);
+    }
+  }
+  const rank = (k) => (SIZE_ORDER.includes(k) ? SIZE_ORDER.indexOf(k) : Infinity);
+  return [...sizes.values()].sort((a, b) => {
+    const na = parseFloat(a.key), nb = parseFloat(b.key);
+    if (!isNaN(na) && !isNaN(nb)) return na - nb;
+    return rank(a.key) - rank(b.key) || a.key.localeCompare(b.key);
+  });
+}
+
+// Percent off the store's regular price, when it's a real sale (5% or more).
+function salePercent(m) {
+  if (!m?.list_price || !m.price || m.list_price <= m.price) return null;
+  const pct = Math.round((1 - m.price / m.list_price) * 100);
+  return pct >= 5 ? pct : null;
+}
+
+// True when the price is the lowest it has been, and it has been higher before.
+function isLowest(m) {
+  const prices = (m?.history || []).map((h) => h.price);
+  return m?.price != null && prices.length >= 2 && m.price <= Math.min(...prices) && Math.max(...prices) > m.price;
+}
+
+function addBadges(row, m) {
+  const pct = salePercent(m);
+  if (pct) {
+    const b = document.createElement('span');
+    b.className = 'badge sale';
+    b.textContent = `${pct}% off`;
+    b.title = `Regular price ${money(m.list_price, m.currency)}`;
+    row.append(b);
+  }
+  if (isLowest(m)) {
+    const b = document.createElement('span');
+    b.className = 'badge low';
+    b.textContent = 'Lowest price yet';
+    row.append(b);
+  }
+}
+
+// Why a store's price is missing or unusable, in a few words.
+function storeNote(m) {
+  if (m.status === 'pending') return 'checking…';
+  if (m.size && variantsOf(m).length) {
+    const v = variantFor(m, m.size);
+    if (!v) return `size ${m.size} not listed`;
+    if (!v.available) return `size ${m.size} sold out`;
+  }
+  if (m.available === 0) return 'out of stock';
+  if (m.price == null) return m.status === 'blocked' ? 'blocked' : 'no price';
+  const pct = salePercent(m);
+  return pct ? `${pct}% off` : '';
+}
 
 const sqlTime = (d) => (d ? new Date(d.replace(' ', 'T') + 'Z').getTime() : 0);
 const sameName = (a, b) => (a || '').localeCompare(b || '', undefined, { sensitivity: 'base' }) === 0;
@@ -229,6 +317,7 @@ function render() {
   $('#summary').textContent = list.length ? `${list.length} item${list.length > 1 ? 's' : ''} · ${money(total, totalCurrency)}` : '';
 
   for (const entry of list) ul.append(renderEntry(entry));
+  if ($('#detail').open) renderDetail();
 }
 
 function renderEntry(entry) {
@@ -275,6 +364,13 @@ function renderEntry(entry) {
   } else if (item.price && item.lowest_price && item.lowest_price < item.price) {
     change.textContent = `low ${money(item.lowest_price, item.currency)}`;
   }
+  if (!primary.purchased_at) addBadges($('.price-row', li), item);
+  if (primary.size) {
+    const chip = document.createElement('span');
+    chip.className = 'target';
+    chip.textContent = `size ${primary.size}`;
+    $('.price-row', li).append(chip);
+  }
   const target = primary.target_price;
   if (!primary.purchased_at && target && members.some((m) => m.available !== 0 && entry.values.get(m.id) != null && entry.values.get(m.id) <= target)) {
     li.classList.add('hit');
@@ -291,18 +387,26 @@ function renderEntry(entry) {
   sparkline($('.spark', li), item.history || []);
   const status = $('.status', li);
   if (!primary.purchased_at && !entry.grouped) {
+    const note = storeNote(item);
     if (item.status === 'pending') status.textContent = 'Checking price…';
+    else if (note.startsWith('size')) status.textContent = note.charAt(0).toUpperCase() + note.slice(1);
     else if (item.available === 0) status.textContent = 'Out of stock';
     else if (item.error) status.textContent = item.error;
   }
   if (entry.grouped) $('.info', li).insertBefore(renderStores(entry), $('.status', li));
   $('.notes', li).textContent = primary.notes || '';
   $('.more', li).onclick = () => openMenu(entry);
+  // Tapping the item opens its details; store names and buttons keep their own actions.
+  li.addEventListener('click', (e) => {
+    if (e.target.closest('button, .store-name')) return;
+    e.preventDefault();
+    openDetail(entry.key);
+  });
   return li;
 }
 
 // The list of stores under a product, cheapest first.
-function renderStores(entry) {
+function renderStores(entry, { keys = false } = {}) {
   const ul = document.createElement('ul');
   ul.className = 'stores';
   const rank = (m) => (entry.values.get(m.id) == null ? Infinity : entry.values.get(m.id) + (m.available === 0 ? 1e9 : 0));
@@ -312,11 +416,14 @@ function renderStores(entry) {
     const a = $('.store-name', row);
     a.href = m.url;
     a.textContent = m.merchant || m.site;
-    let note = '';
-    if (m.status === 'pending') note = 'checking…';
-    else if (m.available === 0) note = 'out of stock';
-    else if (m.price == null) note = m.status === 'blocked' ? 'blocked' : 'no price';
-    $('.store-note', row).textContent = note;
+    $('.store-note', row).textContent = storeNote(m);
+    if (keys) {
+      // Matches the store's line in the price chart.
+      const key = document.createElement('span');
+      key.className = 'key';
+      key.style.background = seriesColor(entry.members.indexOf(m));
+      row.prepend(key);
+    }
     let price = m.price != null ? money(m.price, m.currency) : '';
     const converted = entry.values.get(m.id);
     if (m.price != null && m.currency && m.currency !== entry.currency && converted != null) price += ` (≈ ${money(converted, entry.currency)})`;
@@ -326,6 +433,282 @@ function renderStores(entry) {
     ul.append(row);
   }
   return ul;
+}
+
+// ---------- Detail screen ----------
+
+let detailKey = null;
+const seriesColor = (i) => (i >= 0 && i < 8 ? `var(--series-${i + 1})` : 'var(--muted)');
+
+function openDetail(key) {
+  detailKey = key;
+  renderDetail();
+  if (!$('#detail').open) $('#detail').showModal();
+  $('#detail').scrollTop = 0;
+}
+
+function renderDetail() {
+  const dialog = $('#detail');
+  const entry = entries().find((e) => e.key === detailKey);
+  if (!entry) {
+    if (dialog.open) dialog.close();
+    return;
+  }
+  const { primary, best, members, currency } = entry;
+  const item = entry.grouped ? best : primary;
+  const el = $('#detail-tpl').content.firstElementChild.cloneNode(true);
+
+  const img = $('.detail-img', el);
+  const image = primary.image || members.find((m) => m.image)?.image;
+  if (image) img.src = image;
+  else img.remove();
+  img.onerror = () => img.remove();
+
+  const brand = primary.brand || members.find((m) => m.brand)?.brand;
+  $('.merchant', el).textContent = entry.grouped
+    ? [`${members.length} stores`, brand].filter(Boolean).join(' · ')
+    : [item.merchant || item.site, brand && !sameName(brand, item.merchant) ? brand : ''].filter(Boolean).join(' · ');
+  $('.detail-title', el).textContent = primary.title || members.find((m) => m.title)?.title || primary.url;
+  $('.price', el).textContent = money(entry.price ?? item.price, entry.price != null ? currency : item.currency);
+  const where = $('.change', el);
+  if (entry.grouped && entry.price != null) where.textContent = `best at ${best.merchant || best.site}`;
+  if (!primary.purchased_at) addBadges($('.price-row', el), item);
+  if (primary.target_price) {
+    const t = document.createElement('span');
+    t.className = 'target';
+    t.textContent = `target ${money(primary.target_price, currency)}`;
+    $('.price-row', el).append(t);
+  }
+
+  // Size picker: prices and stock then follow that size at every store.
+  const sizes = sizeChoices(entry);
+  if (sizes.length || primary.size) {
+    $('.size-row', el).hidden = false;
+    const select = $('.size', el);
+    const label = (s) => {
+      const where = members.length > 1 ? ` (${s.inStock} of ${s.stores} store${s.stores > 1 ? 's' : ''})` : '';
+      return `${s.name}${s.inStock ? (members.length > 1 ? `: in stock${where}` : '') : ': sold out'}`;
+    };
+    select.replaceChildren(new Option('Any size (cheapest in stock)', ''), ...sizes.map((s) => new Option(label(s), s.name)));
+    if (primary.size && !sizes.some((s) => s.key === sizeKey(primary.size))) select.append(new Option(`${primary.size}: not listed`, primary.size));
+    select.value = sizes.find((s) => s.key === sizeKey(primary.size))?.name ?? primary.size ?? '';
+    select.onchange = () => setSize(entry, select.value);
+    $('.size-hint', el).textContent = primary.size
+      ? `Prices, stock and alerts follow size ${primary.size}${members.length > 1 ? ' at every store' : ''}.`
+      : 'Pick your size to see its price and stock, and get an alert when it comes back in stock.';
+  }
+
+  drawChart($('.chart', el), $('.legend', el), entry);
+  $('.stats', el).textContent = priceStats(entry);
+  fillChanges($('.changes tbody', el), entry);
+  if (!members.some((m) => m.history?.length)) $('.changes', el).hidden = true;
+
+  $('.stores-wrap', el).append(renderStores(entry, { keys: members.length > 1 }));
+  $('.notes', el).textContent = primary.notes || '';
+  const open = $('.open', el);
+  open.href = item.url;
+  open.textContent = `↗ Open at ${item.merchant || item.site}`;
+  $('.refresh', el).hidden = Boolean(primary.purchased_at);
+  $('.refresh', el).onclick = () => refreshItems(entry, members);
+  $('.edit', el).onclick = () => openEdit(primary);
+  $('.more', el).onclick = () => openMenu(entry);
+  $('.close', el).onclick = () => dialog.close();
+  dialog.replaceChildren(el);
+}
+
+$('#detail').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+$('#detail').addEventListener('close', () => (detailKey = null));
+
+async function setSize(entry, size) {
+  try {
+    await api(`/api/items/${entry.primary.id}`, { method: 'PATCH', body: { size } });
+    await load();
+    const fresh = entries().find((e) => e.key === entry.key);
+    toast(size ? `Following size ${size}${fresh?.price != null ? `: ${money(fresh.price, fresh.currency)}` : ''}` : 'Showing the cheapest size in stock');
+  } catch (err) {
+    toast(err.message, { error: true });
+  }
+}
+
+// Price points for one store in the product's currency, oldest first.
+function seriesFor(entry) {
+  return entry.members
+    .map((m, i) => ({
+      m,
+      color: seriesColor(i),
+      name: m.merchant || m.site,
+      pts: (m.history || [])
+        .map((h) => ({ t: sqlTime(h.checked_at), v: convert(h.price, h.currency || m.currency || entry.currency, entry.currency) }))
+        .filter((p) => p.v != null),
+    }))
+    .filter((s) => s.pts.length);
+}
+
+function priceStats(entry) {
+  const pts = seriesFor(entry).flatMap((s) => s.pts.map((p) => ({ ...p, store: s.name })));
+  if (!pts.length) return '';
+  const low = pts.reduce((a, b) => (b.v < a.v ? b : a));
+  const high = pts.reduce((a, b) => (b.v > a.v ? b : a));
+  const multi = entry.members.length > 1;
+  const parts = [`Lowest ${money(low.v, entry.currency)}${multi ? ` at ${low.store}` : ''} on ${shortDate(low.t)}`];
+  if (high.v > low.v) parts.push(`highest ${money(high.v, entry.currency)}`);
+  const first = entry.primary.original_price;
+  if (first != null && !multi) parts.push(`${money(first, entry.primary.currency)} when added`);
+  return parts.join(' · ');
+}
+
+function fillChanges(tbody, entry) {
+  const rows = entry.members
+    .flatMap((m) => (m.history || []).map((h) => ({ h, m })))
+    .sort((a, b) => sqlTime(b.h.checked_at) - sqlTime(a.h.checked_at));
+  for (const { h, m } of rows) {
+    const tr = document.createElement('tr');
+    for (const text of [shortDate(h.checked_at), m.merchant || m.site, money(h.price, h.currency || m.currency)]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+}
+
+// Step-line price chart, one line per store, with a crosshair that reads out every store at that date.
+function drawChart(box, legend, entry) {
+  const series = seriesFor(entry);
+  const svg = $('svg', box);
+  const tip = $('.tip', box);
+  if (!series.length) {
+    box.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No price history yet.' }));
+    return;
+  }
+  const ns = 'http://www.w3.org/2000/svg';
+  const make = (tag, attrs) => {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
+  requestAnimationFrame(() => {
+    const W = Math.max(box.clientWidth, 260);
+    const H = 170;
+    const pad = { l: 58, r: 14, t: 10, b: 24 };
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    svg.replaceChildren();
+
+    const now = Date.now();
+    let t0 = Math.min(...series.flatMap((s) => s.pts.map((p) => p.t)));
+    if (now - t0 < 86400000) t0 = now - 86400000;
+    const values = series.flatMap((s) => s.pts.map((p) => p.v));
+    const target = entry.primary.target_price;
+    if (target) values.push(target);
+    let lo = Math.min(...values), hi = Math.max(...values);
+    if (hi - lo < hi * 0.02) {
+      lo -= hi * 0.05;
+      hi += hi * 0.05;
+    }
+    const span = hi - lo;
+    lo -= span * 0.08;
+    hi += span * 0.08;
+    const x = (t) => pad.l + ((t - t0) / (now - t0)) * (W - pad.l - pad.r);
+    const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+    const whole = hi - lo > 30;
+    const label = (v) => {
+      try {
+        return new Intl.NumberFormat(undefined, { style: 'currency', currency: entry.currency, maximumFractionDigits: whole ? 0 : 2 }).format(v);
+      } catch {
+        return v.toFixed(whole ? 0 : 2);
+      }
+    };
+
+    // Recessive grid with three price labels.
+    for (const v of [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1]) {
+      svg.append(make('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }));
+      const t = make('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis' });
+      t.textContent = label(v);
+      svg.append(t);
+    }
+    for (const [t, anchor, text] of [[t0, 'start', shortDate(t0)], [now, 'end', 'today']]) {
+      const n = make('text', { x: x(t), y: H - 6, 'text-anchor': anchor, class: 'axis' });
+      n.textContent = text;
+      svg.append(n);
+    }
+    if (target) {
+      svg.append(make('line', { x1: pad.l, x2: W - pad.r, y1: y(target), y2: y(target), class: 'target-line' }));
+      const n = make('text', { x: W - pad.r, y: y(target) - 4, 'text-anchor': 'end', class: 'axis' });
+      n.textContent = 'target';
+      svg.append(n);
+    }
+
+    // One step line per store, extended to today, with a dot on the current price.
+    for (const s of series) {
+      let d = `M${x(s.pts[0].t)},${y(s.pts[0].v)}`;
+      for (const p of s.pts.slice(1)) d += `H${x(p.t)}V${y(p.v)}`;
+      d += `H${x(now)}`;
+      svg.append(make('path', { d, class: 'series', stroke: s.color }));
+      const last = s.pts[s.pts.length - 1];
+      svg.append(make('circle', { cx: x(now), cy: y(last.v), r: 4, fill: s.color, class: 'end-dot' }));
+    }
+
+    // Crosshair and tooltip.
+    const cross = make('line', { y1: pad.t, y2: H - pad.b, class: 'crosshair', visibility: 'hidden' });
+    const hit = make('rect', { x: pad.l, y: 0, width: W - pad.l - pad.r, height: H, fill: 'transparent' });
+    svg.append(cross, hit);
+    const show = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      const px = Math.min(Math.max(clientX - rect.left, pad.l), W - pad.r);
+      const t = t0 + ((px - pad.l) / (W - pad.l - pad.r)) * (now - t0);
+      cross.setAttribute('x1', px);
+      cross.setAttribute('x2', px);
+      cross.setAttribute('visibility', 'visible');
+      const date = document.createElement('div');
+      date.className = 'tip-date';
+      date.textContent = new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      const rows = series
+        .map((s) => ({ s, p: [...s.pts].reverse().find((p) => p.t <= t) }))
+        .filter((r) => r.p)
+        .sort((a, b) => a.p.v - b.p.v)
+        .map(({ s, p }) => {
+          const row = document.createElement('div');
+          row.className = 'tip-row';
+          const key = document.createElement('span');
+          key.className = 'tip-key';
+          key.style.background = s.color;
+          const value = document.createElement('strong');
+          value.textContent = money(p.v, entry.currency);
+          const name = document.createElement('span');
+          name.textContent = series.length > 1 ? s.name : '';
+          row.append(key, value, name);
+          return row;
+        });
+      tip.replaceChildren(date, ...(rows.length ? rows : [Object.assign(document.createElement('div'), { textContent: 'Not tracked yet' })]));
+      tip.hidden = false;
+      const left = px + 12 + tip.offsetWidth > W ? px - 12 - tip.offsetWidth : px + 12;
+      tip.style.left = `${Math.max(0, left)}px`;
+    };
+    hit.addEventListener('pointermove', (e) => show(e.clientX));
+    hit.addEventListener('pointerdown', (e) => show(e.clientX));
+    hit.addEventListener('pointerleave', () => {
+      cross.setAttribute('visibility', 'hidden');
+      tip.hidden = true;
+    });
+  });
+
+  // Legend for two or more stores (the store list below also carries the colour keys).
+  legend.replaceChildren(
+    ...(series.length > 1
+      ? series.map((s) => {
+          const item = document.createElement('span');
+          const key = document.createElement('span');
+          key.className = 'tip-key';
+          key.style.background = s.color;
+          item.append(key, document.createTextNode(s.name));
+          return item;
+        })
+      : [])
+  );
 }
 
 async function load() {

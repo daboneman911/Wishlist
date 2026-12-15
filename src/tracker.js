@@ -1,4 +1,4 @@
-import { scrape } from './scraper.js';
+import { scrape, sizedOffer } from './scraper.js';
 
 const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 
@@ -25,6 +25,30 @@ export async function notify(config, title, message, clickUrl) {
   }
 }
 
+// Price, stock and regular price for the size you want. With no size chosen, the cheapest size in stock.
+export function offerFor(size, variants, page = {}) {
+  if (!Array.isArray(variants) || !variants.length) return { price: page.price, available: page.available, listPrice: page.listPrice };
+  if (size) {
+    const v = sizedOffer(variants, size);
+    if (v.missing) return { price: page.price, available: false, listPrice: null, sizeMissing: true };
+    return { price: v.price ?? page.price, available: v.available, listPrice: v.list_price };
+  }
+  const priced = variants.filter((v) => v.price != null);
+  const inStock = priced.filter((v) => v.available);
+  const pool = inStock.length ? inStock : priced;
+  if (!pool.length) return { price: page.price, available: page.available, listPrice: page.listPrice };
+  const best = pool.reduce((a, b) => (b.price < a.price ? b : a));
+  return { price: best.price, available: inStock.length > 0, listPrice: best.list_price };
+}
+
+export const parseVariants = (item) => {
+  try {
+    return JSON.parse(item.variants || '[]');
+  } catch {
+    return [];
+  }
+};
+
 export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) {
   const item = db.get(id);
   if (!item) return null;
@@ -42,8 +66,14 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
   // Keep a merchant name the user typed; otherwise use the best detected one.
   if (data.merchant && !item.merchant_locked) fields.merchant = data.merchant;
   if (data.brand && !item.brand_locked) fields.brand = String(data.brand).slice(0, 60);
-  if (data.available != null) fields.available = data.available ? 1 : 0;
   if (data.codes?.length) fields.codes = data.codes.join(' ');
+  const variants = Array.isArray(data.variants) && data.variants.length ? data.variants.slice(0, 80) : null;
+  fields.variants = variants ? JSON.stringify(variants) : null;
+  // Price and stock follow the size you picked, when the store lists sizes.
+  const offer = offerFor(item.size, variants, data);
+  data.price = offer.price;
+  if (offer.available != null) fields.available = offer.available ? 1 : 0;
+  fields.list_price = offer.listPrice && data.price && offer.listPrice > data.price ? offer.listPrice : null;
 
   if (data.price) {
     fields.status = 'ok';
@@ -69,9 +99,17 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
     }
   } else {
     fields.status = data.blocked ? 'blocked' : 'no_price';
+    fields.list_price = null;
     fields.error = data.blocked
       ? 'The site blocked the automatic check (bot protection). You can enter the price manually.'
       : 'Could not find a price on this page.';
+  }
+  // Back in stock (in your size, if you picked one).
+  if (item.available === 0 && fields.available === 1 && !item.purchased_at) {
+    const name = (fields.title || item.title || item.site || 'Item').slice(0, 80);
+    const at = db.members(item).length > 1 ? ` at ${fields.merchant || item.merchant || item.site}` : '';
+    const size = item.size ? ` in size ${item.size}` : '';
+    await notify(config, `Back in stock${size}${at}: ${name}`, data.price ? `Now ${fmt(data.price, fields.currency || item.currency)}` : 'Available again', item.url);
   }
   return db.update(id, fields);
 }

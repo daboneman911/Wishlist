@@ -124,6 +124,38 @@
     </form>
   </dialog>
 
+  <dialog id="detail" class="detail" aria-label="Item details"></dialog>
+
+  <template id="detail-tpl">
+    <div class="detail-inner">
+      <div class="detail-top"><button class="ghost close" aria-label="Close">✕</button></div>
+      <img class="detail-img" alt="">
+      <div class="merchant"></div>
+      <h2 class="detail-title"></h2>
+      <div class="price-row"><span class="price"></span><span class="change"></span></div>
+      <label class="size-row" hidden>Size <select class="size"></select></label>
+      <p class="size-hint hint"></p>
+      <section>
+        <h3>Price history</h3>
+        <div class="chart"><svg role="img" aria-label="Price history chart"></svg><div class="tip" hidden></div></div>
+        <div class="legend"></div>
+        <p class="stats hint"></p>
+        <details class="changes">
+          <summary>All price changes</summary>
+          <table><thead><tr><th>Date</th><th>Store</th><th>Price</th></tr></thead><tbody></tbody></table>
+        </details>
+      </section>
+      <section class="stores-wrap"><h3>Stores</h3></section>
+      <p class="notes"></p>
+      <div class="detail-actions">
+        <a class="button open" target="_blank" rel="noopener"></a>
+        <button class="ghost refresh">↻ Check prices</button>
+        <button class="ghost edit">✎ Edit</button>
+        <button class="ghost more" aria-label="More options">⋯</button>
+      </div>
+    </div>
+  </template>
+
   <template id="store-tpl">
     <li class="store">
       <a class="store-name" target="_blank" rel="noopener"></a>

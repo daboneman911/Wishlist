@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl, guessBrand } from '../src/scraper.js';
+import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl, guessBrand, productCodes } from '../src/scraper.js';
 
 test('parsePrice handles common formats', () => {
   assert.equal(parsePrice('$1,299.99'), 1299.99);
@@ -112,4 +112,27 @@ test('detects brand from JSON-LD, meta, title and single-brand stores', () => {
   assert.equal(guessBrand('Online Exclusive Tee', 'https://shop.example/p'), null);
   assert.equal(guessBrand('Onitsuka Tiger Mexico 66', 'https://shop.example/p'), 'Onitsuka Tiger');
   assert.equal(guessBrand('Something', 'https://www.nike.com/t/x'), 'Nike');
+});
+
+test('finds product codes for matching the same item at other stores', () => {
+  // Barcodes from the product and its variants; style codes from the SKU, title and URL.
+  const html = `<script type="application/ld+json">${JSON.stringify({
+    '@type': 'ProductGroup',
+    name: 'Nike Dunk Low Retro',
+    sku: 'DD1391-100-10',
+    hasVariant: [
+      { '@type': 'Product', gtin13: '0195243220191', offers: { price: 115, priceCurrency: 'USD' } },
+      { '@type': 'Product', gtin: '195243220207', offers: { price: 115, priceCurrency: 'USD' } },
+    ],
+  })}</script>`;
+  const d = extractFromHtml(html, 'https://kith.com/products/dunk-low');
+  assert.ok(d.codes.includes('style:DD1391-100'));
+  assert.ok(d.codes.includes('gtin:00195243220191'));
+  assert.ok(d.codes.includes('gtin:00195243220207'), 'a 12-digit UPC is padded to match the 13-digit form');
+
+  assert.deepEqual(productCodes({ url: 'https://www.nike.com/t/dunk-low-retro-mens-shoes-76KnBL/dd1391-100' }), ['style:DD1391-100']);
+  assert.deepEqual(productCodes({ title: 'Air Jordan 1 Retro High OG 555088-134' }), ['style:555088-134']);
+  // Six-digit numbers in URLs are usually store ids, not style codes.
+  assert.deepEqual(productCodes({ url: 'https://shop.example/item/123456-789' }), []);
+  assert.deepEqual(productCodes({ gtins: ['0000000000000', '123'], mpns: ['n/a', 'WH-1000XM5'] }), ['mpn:WH-1000XM5']);
 });

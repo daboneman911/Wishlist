@@ -44,6 +44,10 @@ export function openDb(file) {
   if (!cols.has('brand')) db.exec('ALTER TABLE items ADD COLUMN brand TEXT');
   if (!cols.has('brand_locked')) db.exec('ALTER TABLE items ADD COLUMN brand_locked INTEGER NOT NULL DEFAULT 0');
   if (!cols.has('purchased_at')) db.exec('ALTER TABLE items ADD COLUMN purchased_at TEXT');
+  // Links to the same product at different stores share a group_id (the id of the group's first item).
+  if (!cols.has('group_id')) db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
+  // Space-separated product codes (gtin:…, mpn:…, style:…) used to spot the same product elsewhere.
+  if (!cols.has('codes')) db.exec('ALTER TABLE items ADD COLUMN codes TEXT');
 
   const q = {
     all: db.prepare('SELECT * FROM items ORDER BY created_at DESC, id DESC'),
@@ -53,6 +57,7 @@ export function openDb(file) {
     del: db.prepare('DELETE FROM items WHERE id = ?'),
     history: db.prepare('SELECT price, currency, checked_at FROM price_history WHERE item_id = ? ORDER BY checked_at, id'),
     addHistory: db.prepare('INSERT INTO price_history (item_id, price, currency) VALUES (?, ?, ?)'),
+    group: db.prepare('SELECT * FROM items WHERE group_id = ? ORDER BY id'),
     stale: db.prepare(
       "SELECT * FROM items WHERE purchased_at IS NULL AND (last_checked IS NULL OR last_checked < datetime('now', ?)) ORDER BY last_checked"
     ),
@@ -71,6 +76,22 @@ export function openDb(file) {
     history: (id) => q.history.all(id),
     addHistory: (id, price, currency) => q.addHistory.run(id, price, currency ?? null),
     stale: (hours) => q.stale.all(`-${hours} hours`),
+    // All store links for the product this item belongs to (just the item itself if it isn't grouped).
+    members(item) {
+      return item.group_id == null ? [item] : q.group.all(item.group_id);
+    },
+    // Adds item `id` to the group of `targetId`. It takes on the group's target price, notes and purchased state.
+    join(id, targetId) {
+      const target = q.get.get(targetId);
+      const item = q.get.get(id);
+      if (!target || !item || id === targetId) return item;
+      const groupId = target.group_id ?? target.id;
+      db.prepare('UPDATE items SET group_id = ? WHERE id = ?').run(groupId, target.id);
+      db.prepare('UPDATE items SET group_id = ?, target_price = ?, notes = coalesce(?, notes), purchased_at = ? WHERE id = ?').run(
+        groupId, target.target_price, target.notes, target.purchased_at, id
+      );
+      return q.get.get(id);
+    },
     update(id, fields) {
       const keys = Object.keys(fields);
       if (!keys.length) return q.get.get(id);

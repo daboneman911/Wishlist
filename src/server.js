@@ -82,7 +82,8 @@ async function serveStatic(res, pathname) {
     const data = await readFile(file);
     res.writeHead(200, {
       'content-type': TYPES[extname(file)] || 'application/octet-stream',
-      'cache-control': extname(file) === '.html' || rel === '/sw.js' ? 'no-cache' : 'public, max-age=3600',
+      // App code revalidates on every load so an update shows up straight away; images can be cached.
+      'cache-control': ['.html', '.js', '.css', '.webmanifest'].includes(extname(file)) ? 'no-cache' : 'public, max-age=3600',
       'x-content-type-options': 'nosniff',
     });
     res.end(data);
@@ -112,6 +113,28 @@ export function createServer(db, config) {
       history: db.history(item.id),
     };
 
+  const codeSet = (item) => new Set((item?.codes || '').split(' ').filter(Boolean));
+  const sharedCode = (a, b) => {
+    const bs = codeSet(b);
+    return [...codeSet(a)].find((c) => bs.has(c)) || null;
+  };
+
+  // A newly added link joins an item on the list from another store when they share a product code.
+  function autoGroup(item) {
+    if (!item?.codes || item.group_id != null) return null;
+    for (const other of db.list()) {
+      if (other.id === item.id || other.purchased_at || other.site === item.site) continue;
+      const code = sharedCode(item, other);
+      if (code) {
+        db.join(item.id, other.id);
+        // Name the product by its first store, as its card does.
+        const first = db.members(db.get(other.id))[0];
+        return { id: first.id, title: first.title, merchant: first.merchant || merchantFromUrl(first.url), code: code.replace(/^\w+:/, '') };
+      }
+    }
+    return null;
+  }
+
   async function addItem(body) {
     const raw = body.url || extractUrl(body.text) || extractUrl(body.title);
     if (!raw) throw new HttpError(400, 'No link found. Share a product page URL.');
@@ -121,17 +144,66 @@ export function createServer(db, config) {
     } catch (err) {
       throw new HttpError(400, `That doesn't look like a valid link (${err.message}).`);
     }
+    // group_with: the id of an item this link is another store for.
+    let target = null;
+    if (body.group_with != null && body.group_with !== '') {
+      target = db.get(Number(body.group_with));
+      if (!target) throw new HttpError(404, 'The item to add a store to was not found');
+    }
+    const sameGroup = (a, b) => a.id === b.id || (a.group_id != null && a.group_id === (b.group_id ?? b.id));
     const existing = db.byUrl(url);
-    if (existing) {
+    if (existing && (!target || sameGroup(existing, target))) {
       const item = await refresh(existing.id);
       return { status: 200, body: { ...withHistory(item), duplicate: true } };
     }
+    if (existing) {
+      // A link already on the list becomes another store for the target item.
+      db.join(existing.id, target.id);
+      const item = (await refresh(existing.id)) || db.get(existing.id);
+      return { status: 200, body: { ...withHistory(item), grouped: true, moved: true, codes_differ: codesDiffer(item, target) } };
+    }
     // Shared "title" is often the page title; keep it only if it isn't just the URL.
     const title = body.title && !/^https?:\/\//.test(body.title) ? String(body.title).slice(0, 300) : null;
-    const item = db.insert(url, title, siteName(url), merchantFromUrl(url), body.notes ? String(body.notes).slice(0, 2000) : null);
+    let item = db.insert(url, title, siteName(url), merchantFromUrl(url), body.notes ? String(body.notes).slice(0, 2000) : null);
+    if (target) item = db.join(item.id, target.id);
     // Wait briefly for the first price check so the share sheet can show a result.
-    const result = await Promise.race([refresh(item.id), new Promise((r) => setTimeout(() => r(null), 25000))]);
-    return { status: 201, body: withHistory(result || db.get(item.id)) };
+    const checked = refresh(item.id).then((it) => {
+      const auto = target ? null : autoGroup(it);
+      return { item: db.get(it.id), auto };
+    });
+    const result = await Promise.race([checked, new Promise((r) => setTimeout(() => r(null), 25000))]);
+    const out = withHistory(result?.item || db.get(item.id));
+    if (target) {
+      out.grouped = true;
+      out.codes_differ = codesDiffer(out, db.get(target.id));
+    }
+    if (result?.auto) out.auto_grouped = result.auto;
+    return { status: 201, body: out };
+  }
+
+  // True when both links have product codes and none of them match: probably not the same product.
+  function codesDiffer(a, b) {
+    return Boolean(a?.codes && b?.codes && !sharedCode(a, b));
+  }
+
+  // Exchange rates (base EUR) for comparing stores that price in different currencies; cached for 12 hours.
+  let rates = null;
+  async function getRates() {
+    if (rates && Date.now() - rates.fetched < 12 * 3600_000) return rates.data;
+    if (!config.ratesUrl) return {};
+    try {
+      const res = await fetch(config.ratesUrl, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const data = { base: json.base, date: json.date, rates: { ...json.rates, [json.base]: 1 } };
+      rates = { fetched: Date.now(), data };
+      return data;
+    } catch (err) {
+      console.warn('Could not fetch exchange rates:', err.message);
+      // Try again in 30 minutes rather than on every request.
+      rates = { fetched: Date.now() - 11.5 * 3600_000, data: rates?.data || {} };
+      return rates.data;
+    }
   }
 
   async function api(req, res, url) {
@@ -150,6 +222,8 @@ export function createServer(db, config) {
     if (!isAuthed(req, config)) throw new HttpError(401, 'Not signed in');
 
     if (parts[1] === 'session') return send(res, 200, { ok: true, authRequired: Boolean(config.token) });
+
+    if (parts[1] === 'rates' && method === 'GET') return send(res, 200, await getRates());
 
     if (parts[1] === 'refresh-all' && method === 'POST') {
       const items = db.list().filter((i) => !i.purchased_at);
@@ -200,6 +274,10 @@ export function createServer(db, config) {
         }
         if ('notes' in body) fields.notes = String(body.notes || '').slice(0, 2000) || null;
         if ('target_price' in body) fields.target_price = numOrNull(body.target_price);
+        // Notes, target price and purchased state belong to the product, so they apply to every store's link.
+        const shared = Object.fromEntries(['notes', 'target_price', 'purchased_at'].filter((k) => k in fields).map((k) => [k, fields[k]]));
+        if (Object.keys(shared).length) for (const m of db.members(item)) if (m.id !== id) db.update(m.id, shared);
+        if (body.ungroup) fields.group_id = null;
         if ('price' in body) {
           // Manual price entry (for sites that block automatic checks).
           const price = numOrNull(body.price);

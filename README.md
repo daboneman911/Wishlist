@@ -6,6 +6,7 @@ A self-hosted wishlist. You send product pages to it from your phone's **share s
 - **iPhone/iPad:** Apple doesn't let web apps join the share sheet, so a 1-minute Shortcut fills that role (below).
 - **Prices:** the server reads the product data that most stores publish for Google Shopping (schema.org JSON-LD, OpenGraph, microdata). It uses the store's product JSON on Shopify stores and reads the buy box on Amazon. By default it checks every 6 hours.
 - **Store names:** each item shows where it's from (Nike, Kith, END., SSENSE…), and you can filter or sort by store. Each item also shows its brand (a Nike shoe bought from Kith shows "KITH · NIKE"), and you can filter by brand and by when you added it. Names come from a list of well-known stores, then the page's own site name, then the web address. You can rename a store via ✎ Edit; clear the field to go back to automatic.
+- **Same item at several stores:** add another store's link to an item (⋯ → *Add another store*) and the item shows every store's price, with the cheapest starred. *Find at other stores* opens a Google Shopping search for the item, by its style code (e.g. `DD1391-100`) when it has one. When you add a link whose barcode, part number or style code matches an item already on your list from a different store, it joins that item automatically (with Undo). If you add a store whose product code doesn't match, you get a warning. Prices in other currencies are converted with daily exchange rates from [Frankfurter](https://frankfurter.dev) to pick the cheapest. Target prices, notes and *purchased* apply to all of an item's stores, and you only get a price-drop alert when a store becomes the cheapest.
 - **Managing items:** the **⋯** button on each item lets you open it in the store, check the price now, edit it, share or copy the link, mark it as purchased (it moves to a *Purchased* tab and stops being price-checked), or remove it. A removal can be undone for a few seconds.
 - **Extras:** target-price alerts, notes, price-history sparkline, out-of-stock detection, de-duplication (tracking junk like `utm_*` is stripped, and Amazon links collapse to `/dp/ASIN`), and a manual price override for sites that block automatic checks.
 
@@ -55,6 +56,7 @@ docker run -d --name wishlist -p 3000:3000 -v wishlist-data:/data \
 | `WISHLIST_TOKEN` | *(none)* | Access code for the app and the share shortcut. **Set this.** |
 | `REFRESH_HOURS` | `6` | How often each price is re-checked |
 | `NOTIFY_URL` | *(none)* | Push alerts on price drops and target hits (see below) |
+| `RATES_URL` | Frankfurter | Exchange rates for comparing stores in different currencies. Set it empty to turn it off |
 | `PORT` | `3000` | HTTP port |
 | `DB_FILE` | `./data/wishlist.db` | SQLite database location |
 
@@ -125,11 +127,12 @@ All endpoints need `Authorization: Bearer <WISHLIST_TOKEN>` (or the session cook
 | Method | Path | Body | |
 |---|---|---|---|
 | `GET` | `/api/items` | | All items with price history |
-| `POST` | `/api/items` | `{url}` or `{text}` (a URL is extracted from the text), optional `title`, `notes` | Add an item and fetch its price |
-| `PATCH` | `/api/items/:id` | any of `title`, `merchant`, `notes`, `target_price`, `price`, `purchased` | Edit an item (`price` is a manual override; `merchant: ""` returns to auto-detection; `purchased: true/false`) |
+| `POST` | `/api/items` | `{url}` or `{text}` (a URL is extracted from the text), optional `title`, `notes`, `group_with` | Add an item and fetch its price. `group_with: <id>` adds the link as another store for that item |
+| `PATCH` | `/api/items/:id` | any of `title`, `merchant`, `brand`, `notes`, `target_price`, `price`, `purchased`, `ungroup` | Edit an item (`price` is a manual override; `merchant: ""` returns to auto-detection; `purchased: true/false`) |
 | `DELETE` | `/api/items/:id` | | Remove an item |
 | `POST` | `/api/items/:id/refresh` | | Re-check one price now |
 | `POST` | `/api/refresh-all` | | Re-check everything in the background |
+| `GET` | `/api/rates` | | Exchange rates used for comparing currencies |
 
 ## Development
 

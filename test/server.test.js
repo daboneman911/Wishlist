@@ -6,11 +6,23 @@ import { createServer } from '../src/server.js';
 
 // A fake shop whose price we can change between checks.
 let shopPrice = '59.99';
+// Other stores selling the same kettle (same barcode) and a different one.
+const otherShops = {
+  '/kettle-elsewhere': { price: '52.00', gtin: '0012345678905', name: 'Stagg EKG Kettle' },
+  '/another-kettle': { price: '30.00', gtin: '0099999999997', name: 'Red Kettle' },
+  '/no-code-kettle': { price: '61.00', gtin: null, name: 'Kettle' },
+};
 const shop = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
+  const other = otherShops[req.url];
+  if (other) {
+    const gtin = other.gtin ? `"gtin13":"${other.gtin}",` : '';
+    return res.end(`<html><head><script type="application/ld+json">{"@type":"Product","name":"${other.name}",${gtin}
+      "offers":{"@type":"Offer","price":"${other.price}","priceCurrency":"USD"}}</script></head></html>`);
+  }
   res.end(`<html><head><title>Fake Shop</title><meta property="og:site_name" content="Kettle Co">
     <script type="application/ld+json">{"@type":"Product","name":"Blue Kettle","image":"/k.png","brand":{"@type":"Brand","name":"Stagg"},
-    "offers":{"@type":"Offer","price":"${shopPrice}","priceCurrency":"USD"}}</script></head></html>`);
+    "gtin13":"0012345678905","offers":{"@type":"Offer","price":"${shopPrice}","priceCurrency":"USD"}}</script></head></html>`);
 });
 
 const TOKEN = 'secret-code';
@@ -103,6 +115,58 @@ test('add item from shared text, track price changes, dedupe', async () => {
 
   assert.equal((await call(`/api/items/${item.id}`, { method: 'DELETE' })).status, 200);
   assert.deepEqual(await (await call('/api/items')).json(), []);
+});
+
+test('the same item at several stores', async () => {
+  shopPrice = '59.99';
+  const kettle = await (await call('/api/items', { method: 'POST', body: { url: shopUrl } })).json();
+  await call(`/api/items/${kettle.id}`, { method: 'PATCH', body: { target_price: '50', notes: 'gift' } });
+  const port = new URL(shopUrl).port;
+
+  // A link from another store with the same barcode is grouped automatically.
+  let res = await call('/api/items', { method: 'POST', body: { url: `http://localhost:${port}/kettle-elsewhere` } });
+  assert.equal(res.status, 201);
+  const elsewhere = await res.json();
+  assert.equal(elsewhere.auto_grouped.id, kettle.id);
+  assert.equal(elsewhere.auto_grouped.code, '00012345678905');
+  assert.equal(elsewhere.group_id, kettle.id);
+  assert.equal(elsewhere.target_price, 50, 'takes on the target price');
+  assert.equal(elsewhere.notes, 'gift');
+
+  // A link added to the item by hand is grouped, with a warning when its product code differs.
+  res = await call('/api/items', { method: 'POST', body: { url: `http://localhost:${port}/another-kettle`, group_with: elsewhere.id } });
+  const another = await res.json();
+  assert.equal(another.group_id, kettle.id);
+  assert.equal(another.grouped, true);
+  assert.equal(another.codes_differ, true);
+  res = await call('/api/items', { method: 'POST', body: { url: `http://localhost:${port}/no-code-kettle`, group_with: kettle.id } });
+  assert.equal((await res.json()).codes_differ, false, 'no warning when a page has no codes to compare');
+
+  // Adding a store that's already in the group is a duplicate.
+  res = await call('/api/items', { method: 'POST', body: { url: shopUrl, group_with: another.id } });
+  assert.equal((await res.json()).duplicate, true);
+
+  // Notes, target price and purchased state apply to every store.
+  await call(`/api/items/${another.id}`, { method: 'PATCH', body: { target_price: '45', purchased: true } });
+  let all = await (await call('/api/items')).json();
+  assert.equal(all.length, 4);
+  assert.ok(all.every((i) => i.target_price === 45 && i.purchased_at && i.group_id === kettle.id));
+  await call(`/api/items/${kettle.id}`, { method: 'PATCH', body: { purchased: false } });
+
+  // One store can be split back out; a link already on the list can be moved into a group.
+  res = await call(`/api/items/${another.id}`, { method: 'PATCH', body: { ungroup: true } });
+  assert.equal((await res.json()).group_id, null);
+  res = await call('/api/items', { method: 'POST', body: { url: `http://localhost:${port}/another-kettle`, group_with: kettle.id } });
+  const moved = await res.json();
+  assert.equal(moved.moved, true);
+  assert.equal(moved.group_id, kettle.id);
+
+  for (const i of all) await call(`/api/items/${i.id}`, { method: 'DELETE' });
+  assert.deepEqual(await (await call('/api/items')).json(), []);
+});
+
+test('exchange rates are optional', async () => {
+  assert.deepEqual(await (await call('/api/rates')).json(), {});
 });
 
 test('rejects bad links', async () => {

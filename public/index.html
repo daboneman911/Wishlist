@@ -98,12 +98,40 @@
       <button value="refresh" class="ghost">↻ Check price now</button>
       <button value="edit" class="ghost">✎ Edit name, store, target price…</button>
       <button value="share" class="ghost">⇪ Share or copy link</button>
+      <button value="add-store" class="ghost">＋ Add another store…</button>
+      <a class="find ghost" target="_blank" rel="noopener">🔍 Find at other stores</a>
+      <button value="ungroup" class="ghost">⇱ Make this a separate item</button>
       <button value="purchased" class="ghost">✓ Mark as purchased</button>
       <button value="unpurchased" class="ghost">↩ Move back to wishlist</button>
       <button value="delete" class="ghost danger">🗑 Remove from list</button>
       <button value="cancel" class="ghost cancel">Cancel</button>
     </form>
   </dialog>
+
+  <dialog id="add-store">
+    <form method="dialog" id="add-store-form">
+      <h2>Add another store</h2>
+      <p class="hint">Paste a link to this same item at another store. Its price is checked too, and the item shows the cheapest store.</p>
+      <label>Link <input name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://…"></label>
+      <label>Or combine it with an item already on your list <select name="existing"></select></label>
+      <a class="find" target="_blank" rel="noopener">🔍 Search other stores for this item</a>
+      <div class="row">
+        <span class="spacer"></span>
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="add">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="store-tpl">
+    <li class="store">
+      <a class="store-name" target="_blank" rel="noopener"></a>
+      <span class="store-note"></span>
+      <span class="spacer"></span>
+      <span class="store-price"></span>
+      <button class="ghost store-more" title="Options for this store" aria-label="Options for this store">⋯</button>
+    </li>
+  </template>
 
   <template id="item-tpl">
     <li class="item card">

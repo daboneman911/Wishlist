@@ -164,3 +164,24 @@ dialog.sheet {
 #toast[hidden] { display: none; }
 #toast .undo { color: inherit; text-decoration: underline; padding: 2px 4px; font-weight: 700; }
 .filters[hidden], #clear-filters[hidden] { display: none; }
+
+/* Same item at several stores */
+.stores { list-style: none; margin: 6px 0 2px; padding: 0; border-top: 1px solid var(--line); font-size: 0.86rem; }
+.store { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.store-name { color: inherit; text-decoration: none; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.store-note { color: var(--muted); font-size: 0.78rem; white-space: nowrap; }
+.store-price { font-weight: 600; white-space: nowrap; }
+.store.best .store-name::before { content: '★ '; color: var(--down); }
+.store.best .store-price { color: var(--down); }
+.store.oos .store-price { text-decoration: line-through; color: var(--muted); }
+button.store-more { padding: 0 6px; font-size: 1.05rem; line-height: 1; }
+.sheet a.find {
+  display: block; padding: 12px; border-radius: 10px; color: var(--text); text-decoration: none; font-weight: 500;
+}
+.sheet a.find:hover, .sheet a.find:focus-visible { background: var(--bg); }
+.sheet a.find[hidden] { display: none; }
+#add-store-form { display: grid; gap: 12px; }
+#add-store-form label { display: grid; gap: 4px; font-size: 0.88rem; color: var(--muted); }
+#add-store-form select { width: 100%; }
+#add-store-form .hint { margin: 0; color: var(--muted); font-size: 0.88rem; }
+#add-store-form a.find { color: var(--accent); font-weight: 600; text-decoration: none; }

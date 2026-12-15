@@ -43,6 +43,7 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
   if (data.merchant && !item.merchant_locked) fields.merchant = data.merchant;
   if (data.brand && !item.brand_locked) fields.brand = String(data.brand).slice(0, 60);
   if (data.available != null) fields.available = data.available ? 1 : 0;
+  if (data.codes?.length) fields.codes = data.codes.join(' ');
 
   if (data.price) {
     fields.status = 'ok';
@@ -55,11 +56,15 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
       db.addHistory(id, data.price, fields.currency);
       fields.last_changed = now();
       const name = (fields.title || item.title || item.site || 'Item').slice(0, 80);
-      if (item.price != null && data.price < item.price) {
-        await notify(config, `Price drop: ${name}`, `${fmt(item.price, fields.currency)} → ${fmt(data.price, fields.currency)}`, item.url);
+      const others = db.members(item).filter((m) => m.id !== id);
+      const at = others.length ? ` at ${fields.merchant || item.merchant || item.site}` : '';
+      // When the same product is tracked at several stores, only a drop to the best price is worth a notification.
+      const beaten = others.some((m) => m.price != null && m.available !== 0 && m.currency === fields.currency && m.price < data.price);
+      if (item.price != null && data.price < item.price && !beaten) {
+        await notify(config, `Price drop${at}: ${name}`, `${fmt(item.price, fields.currency)} → ${fmt(data.price, fields.currency)}`, item.url);
       }
       if (item.target_price && data.price <= item.target_price && !(item.price <= item.target_price)) {
-        await notify(config, `Target price hit: ${name}`, `Now ${fmt(data.price, fields.currency)} (target ${fmt(item.target_price, fields.currency)})`, item.url);
+        await notify(config, `Target price hit${at}: ${name}`, `Now ${fmt(data.price, fields.currency)} (target ${fmt(item.target_price, fields.currency)})`, item.url);
       }
     }
   } else {

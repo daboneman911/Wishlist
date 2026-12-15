@@ -8,6 +8,8 @@ const config = {
   dbFile: process.env.DB_FILE || './data/wishlist.db',
   refreshHours: Number(process.env.REFRESH_HOURS) || 6,
   notifyUrl: process.env.NOTIFY_URL || '',
+  // Exchange rates for comparing stores that use different currencies (free, no key). Set to empty to turn off.
+  ratesUrl: process.env.RATES_URL ?? 'https://api.frankfurter.dev/v1/latest',
 };
 
 if (!config.token) {

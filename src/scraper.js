@@ -186,6 +186,63 @@ function guessCurrency(str) {
   return null;
 }
 
+// ---------- Product codes (used to recognise the same product at different stores) ----------
+
+// Nike/Jordan-style codes: "DD1391-100", "555088-134".
+const STYLE_CODE = /\b([A-Z]{2}\d{4}|\d{6})-(\d{3})\b/gi;
+const STYLE_CODE_LETTERS = /\b([A-Z]{2}\d{4})-(\d{3})\b/gi;
+
+function gtinCode(value) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  if (![8, 12, 13, 14].includes(digits.length) || /^0+$/.test(digits)) return null;
+  return `gtin:${digits.padStart(14, '0')}`;
+}
+
+// Turns the identifiers found on a page into a list of comparable codes:
+// barcodes (gtin:…), manufacturer part numbers (mpn:…) and style codes (style:…).
+export function productCodes({ gtins = [], mpns = [], skus = [], title, url } = {}) {
+  const out = new Set();
+  for (const g of gtins) {
+    const c = gtinCode(g);
+    if (c) out.add(c);
+  }
+  const styleFrom = (text, re = STYLE_CODE) => {
+    for (const m of String(text ?? '').matchAll(re)) out.add(`style:${m[1].toUpperCase()}-${m[2]}`);
+  };
+  for (const m of mpns) {
+    const v = String(m ?? '').trim().toUpperCase();
+    if (/^[A-Z0-9][A-Z0-9-]{3,29}$/.test(v) && /\d/.test(v) && !/^0+$/.test(v)) out.add(`mpn:${v}`);
+    styleFrom(v);
+  }
+  for (const s of skus) styleFrom(s);
+  styleFrom(title);
+  try {
+    // Only the letter form in URLs: six-digit numbers there are usually a store's own product ids.
+    styleFrom(decodeURIComponent(new URL(url).pathname), STYLE_CODE_LETTERS);
+  } catch {
+    /* ignore */
+  }
+  return [...out].slice(0, 60);
+}
+
+// Collects gtin/mpn/sku values from a JSON-LD product, its offers and its variants.
+function ldIdentifiers(product, ids = { gtins: [], mpns: [], skus: [] }, depth = 0) {
+  if (!product || typeof product !== 'object' || depth > 4) return ids;
+  if (Array.isArray(product)) {
+    product.forEach((p) => ldIdentifiers(p, ids, depth + 1));
+    return ids;
+  }
+  for (const key of ['gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14', 'isbn']) {
+    if (product[key] != null) ids.gtins.push(...[product[key]].flat());
+  }
+  if (product.mpn != null) ids.mpns.push(...[product.mpn].flat());
+  if (product.sku != null) ids.skus.push(...[product.sku].flat());
+  for (const key of ['offers', 'hasVariant', 'model']) {
+    if (product[key] && typeof product[key] === 'object') ldIdentifiers(product[key], ids, depth + 1);
+  }
+  return ids;
+}
+
 // ---------- HTML helpers (regex-based; good enough for meta extraction) ----------
 
 function attr(tag, name) {
@@ -285,6 +342,7 @@ function fromJsonLd(html) {
       price: offer?.price ?? null,
       currency: offer?.currency ?? null,
       available: offer?.available,
+      ids: ldIdentifiers(product),
       source: 'json-ld',
     };
     if (result.price || result.title) return result;
@@ -302,6 +360,11 @@ function fromMeta(html) {
     siteName: meta['og:site_name'] || meta['application-name'] || meta['apple-mobile-web-app-title'] || null,
     brand: cleanBrand(meta['product:brand'] || meta['og:brand'] || meta['brand']),
     image: meta['og:image'] || meta['og:image:secure_url'] || meta['twitter:image'] || null,
+    metaIds: {
+      gtins: [meta['product:upc'], meta['product:ean'], meta['product:gtin'], meta['gtin13'], meta['gtin'], meta['og:upc']].filter(Boolean),
+      mpns: [meta['product:mfr_part_no'], meta['mpn']].filter(Boolean),
+      skus: [meta['product:retailer_item_id'], meta['product:sku'], meta['sku']].filter(Boolean),
+    },
     price,
     currency:
       meta['product:price:currency'] || meta['og:price:currency'] || meta['pricecurrency'] || (price ? guessCurrency(meta['twitter:data1']) : null),
@@ -353,6 +416,11 @@ async function fromShopify(url, fetchImpl) {
     price: typeof cents === 'number' ? cents / 100 : parsePrice(cents),
     available: v?.available ?? p.available,
     brand: cleanBrand(p.vendor),
+    ids: {
+      gtins: (p.variants || []).map((x) => x.barcode).filter(Boolean),
+      mpns: [],
+      skus: (p.variants || []).map((x) => x.sku).filter(Boolean),
+    },
     source: 'shopify',
   };
 }
@@ -390,6 +458,15 @@ export function extractFromHtml(html, url) {
   const priceSource = parts.find((p) => p?.price)?.source ?? null;
   const data = merge(...parts, { title: titleTag(html) });
   data.source = priceSource;
+  const ids = { gtins: [], mpns: [], skus: [] };
+  for (const p of parts) {
+    for (const src of [p?.ids, p?.metaIds]) {
+      if (src) for (const k of Object.keys(ids)) ids[k].push(...(src[k] || []));
+    }
+  }
+  delete data.ids;
+  delete data.metaIds;
+  data.codes = productCodes({ ...ids, title: data.title, url });
   data.merchant = detectMerchant(url, data);
   delete data.siteName;
   data.brand ??= guessBrand(data.title, url);
@@ -440,6 +517,7 @@ export async function scrape(url, { fetchImpl = fetch } = {}) {
         data.image ??= shop.image;
         data.available ??= shop.available;
         if (shop.brand) data.brand = shop.brand;
+        data.codes = [...new Set([...(data.codes || []), ...productCodes({ ...shop.ids, url: finalUrl })])].slice(0, 60);
         data.currency ??= html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] || null;
       }
     } catch {

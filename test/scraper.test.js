@@ -162,3 +162,12 @@ test('reads sizes from a JSON-LD product group and matches size names', () => {
   }
   assert.notEqual(sizeKey('UK 9'), sizeKey('US 9'));
 });
+
+test('finds the regular price in embedded app data (Nike)', () => {
+  const rec = '"pdpUrl":{"path":"/t/other/IO4556-200"},"prices":{"currency":"USD","currentPrice":86.97,"initialPrice":120}';
+  const own = '"selectedProduct":{"pdpUrl":{"path":"/t/air-baltoro/IH4450-200"},"prices":{"currency":"USD","currentPrice":86.97,"initialPrice":145,"discountPercentage":40}}';
+  const ld = `<script type="application/ld+json">{"@type":"Product","name":"Nike Air Baltoro SP","offers":{"price":86.97,"priceCurrency":"USD"}}</script>`;
+  const d = extractFromHtml(`${ld}<script>${rec},${own}</script>`, 'https://www.nike.com/t/air-baltoro/IH4450-200');
+  assert.deepEqual([d.price, d.listPrice], [86.97, 145], 'the selected product, not a recommendation');
+  assert.equal(extractFromHtml(`${ld}<script>{"prices":{"currentPrice":86.97,"initialPrice":86.97}}</script>`, 'https://x.example/p').listPrice ?? null, null);
+});

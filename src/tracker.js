@@ -31,14 +31,16 @@ export function offerFor(size, variants, page = {}) {
   if (size) {
     const v = sizedOffer(variants, size);
     if (v.missing) return { price: page.price, available: false, listPrice: null, sizeMissing: true };
-    return { price: v.price ?? page.price, available: v.available, listPrice: v.list_price };
+    // Stores like Nike publish one regular price for the product; it applies to sizes sold at the page's price.
+    const price = v.price ?? page.price;
+    return { price, available: v.available, listPrice: v.list_price ?? (price === page.price ? page.listPrice : null) };
   }
   const priced = variants.filter((v) => v.price != null);
   const inStock = priced.filter((v) => v.available);
   const pool = inStock.length ? inStock : priced;
   if (!pool.length) return { price: page.price, available: page.available, listPrice: page.listPrice };
   const best = pool.reduce((a, b) => (b.price < a.price ? b : a));
-  return { price: best.price, available: inStock.length > 0, listPrice: best.list_price };
+  return { price: best.price, available: inStock.length > 0, listPrice: best.list_price ?? (best.price === page.price ? page.listPrice : null) };
 }
 
 export const parseVariants = (item) => {

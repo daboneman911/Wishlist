@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 (2026-12-14)
+
+- The installed app updates itself: when you switch back to it and a newer version is on the server, it reloads. It no longer keeps running old files from the browser's cache.
+
 ## 1.1.0 (2026-12-14)
 
 - Compare the same item across stores. An item can hold links from several stores; its card shows each store's price (converted between currencies) and stars the cheapest.

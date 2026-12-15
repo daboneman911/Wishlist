@@ -5,7 +5,7 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { normalizeUrl, extractUrl, siteName, merchantFromUrl, guessBrand } from './scraper.js';
 import { refreshItem } from './tracker.js';
-import { VERSION } from './version.js';
+import { VERSION, BUILD } from './version.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 const TYPES = {
@@ -222,7 +222,7 @@ export function createServer(db, config) {
 
     if (!isAuthed(req, config)) throw new HttpError(401, 'Not signed in');
 
-    if (parts[1] === 'session') return send(res, 200, { ok: true, authRequired: Boolean(config.token), version: VERSION });
+    if (parts[1] === 'session') return send(res, 200, { ok: true, authRequired: Boolean(config.token), version: VERSION, build: BUILD });
 
     if (parts[1] === 'rates' && method === 'GET') return send(res, 200, await getRates());
 

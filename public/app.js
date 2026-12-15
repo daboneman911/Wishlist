@@ -695,10 +695,31 @@ async function handleShare() {
   }
 }
 
+// Reloads the app when the server has a newer build than the one running here.
+let runningBuild = null;
+function reloadForUpdate(build) {
+  // At most once per build, so a stale cache can never cause a reload loop.
+  if (sessionStorage.getItem('reloadedFor') === build) return;
+  sessionStorage.setItem('reloadedFor', build);
+  location.reload();
+}
+
+async function checkForUpdate() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    reg?.update().catch(() => {});
+    const session = await api('/api/session');
+    if (runningBuild && session.build && session.build !== runningBuild) reloadForUpdate(session.build);
+  } catch {
+    /* offline or signed out: try again next time */
+  }
+}
+
 async function start() {
   try {
     const session = await api('/api/session');
     $('#version').textContent = session.version ? `Wishlist v${session.version}` : '';
+    runningBuild ??= session.build;
   } catch {
     return; // showLogin() already called; the share (if any) is handled after sign-in.
   }
@@ -708,8 +729,20 @@ async function start() {
   await handleShare();
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+  // A new service worker took over: load the new version (not on the very first install).
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !$('#app').hidden) load().catch(() => {});
+  if (document.visibilityState !== 'visible' || $('#app').hidden) return;
+  checkForUpdate();
+  load().catch(() => {});
 });
 start();

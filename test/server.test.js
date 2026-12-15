@@ -58,6 +58,7 @@ test('login sets a session cookie that works', async () => {
   assert.equal((await call('/api/items', { token: null, headers: { cookie } })).status, 200);
   const session = await (await call('/api/session')).json();
   assert.match(session.version, /^\d+\.\d+\.\d+$/);
+  assert.match(session.build, /^[0-9a-f]{12}$/);
 });
 
 test('add item from shared text, track price changes, dedupe', async () => {

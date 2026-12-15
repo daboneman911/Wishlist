@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2026-12-14)
+
+- Nike sale prices: the "% off" badge now works on Nike, which keeps its regular price in the page's app data. A size you pick keeps the badge when it's sold at the sale price.
+
 ## 1.2.0 (2026-12-14)
 
 - **Your size:** pick a size on an item and its price, stock and alerts follow that size at every store. You get a notification when it comes back in stock. Sizes come from Shopify stores and stores that publish sizes in their product data. "US 10", "10.0" and "M 10 / W 11.5" are treated as the same size.

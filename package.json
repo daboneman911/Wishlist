@@ -1,6 +1,6 @@
 {
   "name": "wishlist",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Self-hosted wishlist with share-sheet capture and automatic price tracking",
   "type": "module",
   "main": "index.js",

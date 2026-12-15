@@ -520,6 +520,26 @@ function merge(...parts) {
   return out;
 }
 
+// Regular price from a page's embedded app data, e.g. Nike's {"prices":{"currentPrice":86.97,"initialPrice":145}}.
+// Pages also carry recommended products, so prefer the block after "selectedProduct", then one matching the page price.
+function embeddedListPrice(html, price) {
+  const blocks = [];
+  for (const m of html.matchAll(/"prices"\s*:\s*(\{[^{}]{0,600}\})/g)) {
+    try {
+      const p = JSON.parse(m[1]);
+      const current = parsePrice(p.currentPrice ?? p.salePrice);
+      const initial = parsePrice(p.initialPrice ?? p.fullPrice ?? p.listPrice);
+      if (current && initial && initial > current) blocks.push({ at: m.index, current, initial });
+    } catch {
+      /* not JSON */
+    }
+  }
+  const selected = html.indexOf('"selectedProduct"');
+  const pick =
+    (selected >= 0 && blocks.find((b) => b.at > selected && (!price || b.current === price))) || blocks.find((b) => b.current === price);
+  return pick?.initial ?? null;
+}
+
 export function extractFromHtml(html, url) {
   const isAmazon = /(^|\.)amazon\./i.test(new URL(url).hostname);
   const parts = [fromJsonLd(html), isAmazon ? fromAmazon(html) : null, fromMeta(html), fromMicrodata(html)];
@@ -540,6 +560,7 @@ export function extractFromHtml(html, url) {
   delete data.siteName;
   data.brand ??= guessBrand(data.title, url);
   data.image = absolutize(data.image, url);
+  if (!data.listPrice && data.price) data.listPrice = embeddedListPrice(html, data.price);
   if (!data.currency && data.price) data.currency = guessCurrency(html.match(/"priceCurrency"\s*:\s*"([A-Z]{3})"/)?.[1]);
   return data;
 }

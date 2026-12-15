@@ -288,6 +288,12 @@ export function createServer(db, config) {
           fields.brand = brand || null;
           fields.brand_locked = brand ? 1 : 0;
         }
+        if ('color' in body) {
+          const color = String(body.color || '').trim().slice(0, 60);
+          // Blank resets to automatic detection on the next price check.
+          fields.color = color || null;
+          fields.color_locked = color ? 1 : 0;
+        }
         if ('purchased' in body) {
           fields.purchased_at = body.purchased ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
         }

@@ -236,59 +236,350 @@ function addedInRange(item, range) {
   return range === 'older' ? t < cutoff : t >= cutoff;
 }
 
+// ---------- Filters, sort and search ----------
+
+// Colour families for the swatches, matched by words in a store's colour name ("Black/Summit White" → Black, White).
+const COLOR_FAMILIES = [
+  ['Black', '#111111', /black|onyx|\bjet\b|noir|ebony/],
+  ['Grey', '#6e7180', /gr[ae]y|charcoal|heather|smoke|anthracite|silver|iron|pewter|slate|graphite|\bash\b/],
+  ['White', '#ffffff', /white|ivory|\bsail\b|\bbone\b|chalk|snow/],
+  ['Beige', '#d8c7a3', /beige|cream|\bsand\b|khaki|\boat|stone|ecru|natural|taupe|linen|vanilla|phantom/],
+  ['Brown', '#6b5530', /brown|\btan\b|mocha|chocolate|coffee|cocoa|chestnut|wheat|camel|cognac|espresso|caramel|toffee/],
+  ['Blue', '#2a4590', /blue|navy|royal|cobalt|indigo|denim|\bsky\b|teal|azure|aqua|marine|midnight/],
+  ['Green', '#2f7d4c', /green|olive|sage|forest|\bmint|emerald|army|\bmoss|\bpine\b|jade|\blime\b|cargo/],
+  ['Red', '#c0283b', /\bred\b|burgundy|maroon|crimson|\bwine\b|cardinal|bordeaux|scarlet|cherry|brick/],
+  ['Orange', '#d9652c', /orange|\brust|burnt|coral|amber|copper|tangerine|apricot|sienna/],
+  ['Yellow', '#e8c33a', /yellow|\bgold|mustard|lemon|citrus|saffron/],
+  ['Pink', '#e27a91', /pink|\brose\b|blush|fuchsia|magenta|salmon|peach/],
+  ['Purple', '#46307d', /purple|violet|lavender|\bplum\b|lilac|grape|mauve|orchid/],
+];
+
+// Colour text for an item: the store's colour, or the end of the title ("Beanie - Black").
+const colorText = (m) => (m.color || (m.title || '').split(/\s[-–|]\s/).slice(1).pop() || '').toLowerCase();
+const colorFamilies = (e) => new Set(e.members.flatMap((m) => COLOR_FAMILIES.filter(([, , re]) => re.test(colorText(m))).map(([n]) => n)));
+
+const PRICE_BUCKETS = [
+  ['u50', 0, 50],
+  ['50-100', 50, 100],
+  ['100-150', 100, 150],
+  ['150-250', 150, 250],
+  ['250+', 250, Infinity],
+];
+
+const SORTS = [
+  ['new', 'Newest'],
+  ['old', 'Oldest'],
+  ['price-asc', 'Price: Low–High'],
+  ['price-desc', 'Price: High–Low'],
+  ['discount', 'Biggest discount'],
+  ['drop', 'Biggest drop since added'],
+  ['store', 'Store A–Z'],
+  ['brand', 'Brand A–Z'],
+];
+
+const SHOW_ONLY = [
+  ['stock', 'In stock', (e) => e.members.some((m) => m.available !== 0 && m.price != null)],
+  ['sale', 'On sale', (e) => e.members.some((m) => salePercent(m))],
+  ['low', 'Lowest price yet', (e) => e.members.some((m) => isLowest(m))],
+  ['target', 'At or below my target', (e) => e.primary.target_price != null && e.price != null && e.price <= e.primary.target_price],
+];
+
+const ADDED = [
+  ['', 'Any time'],
+  ['today', 'Today'],
+  ['7', 'Last 7 days'],
+  ['30', 'Last 30 days'],
+  ['90', 'Last 3 months'],
+  ['older', 'Older than 3 months'],
+];
+
+const FILTER_KEY = 'wishlist-filters';
+const blankFilters = () => ({ sort: 'new', q: '', stores: [], brands: [], colors: [], prices: [], show: [], added: '' });
+let filters = blankFilters();
+try {
+  filters = { ...filters, ...JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') };
+} catch {
+  /* start fresh */
+}
+const saveFilters = () => localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
+
+const matchesName = (e, key, chosen) => !chosen.length || namesOf(e, key).some((n) => chosen.some((c) => sameName(n, c)));
+const bestDiscount = (e) => Math.max(0, ...e.members.map((m) => salePercent(m) || 0));
+
+function searchText(e) {
+  return e.members.flatMap((m) => [m.title, m.merchant, m.site, m.brand, m.color, m.notes, m.size]).filter(Boolean).join(' ').toLowerCase();
+}
+
+// Whether an entry passes the filters. `skip` leaves one section out, so its options can show how many items they'd give.
+function passes(e, f = filters, skip = null) {
+  if (!inView(e)) return false;
+  if (f.q) {
+    const text = searchText(e);
+    if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w))) return false;
+  }
+  if (skip !== 'stores' && !matchesName(e, 'merchant', f.stores)) return false;
+  if (skip !== 'brands' && !matchesName(e, 'brand', f.brands)) return false;
+  if (skip !== 'colors' && f.colors.length) {
+    const fam = colorFamilies(e);
+    if (!f.colors.some((c) => fam.has(c))) return false;
+  }
+  if (skip !== 'prices' && f.prices.length) {
+    if (e.price == null) return false;
+    if (!PRICE_BUCKETS.some(([key, lo, hi]) => f.prices.includes(key) && e.price >= lo && e.price < hi)) return false;
+  }
+  if (skip !== 'show') for (const [key, , test] of SHOW_ONLY) if (f.show.includes(key) && !test(e)) return false;
+  if (skip !== 'added' && !addedInRange(e.primary, f.added)) return false;
+  return true;
+}
+
 function filtered() {
-  const merchant = $('#merchant-filter').value;
-  const brand = $('#brand-filter').value;
-  const range = $('#date-filter').value;
-  const list = entries().filter(
-    (e) =>
-      inView(e) &&
-      (!merchant || namesOf(e, 'merchant').some((n) => sameName(n, merchant))) &&
-      (!brand || namesOf(e, 'brand').some((n) => sameName(n, brand))) &&
-      addedInRange(e.primary, range)
-  );
+  const list = entries().filter((e) => passes(e));
   const drop = (e) => (e.best.original_price && e.best.price ? (e.best.price - e.best.original_price) / e.best.original_price : 0);
   const sorters = {
     new: (a, b) => sqlTime(b.primary.created_at) - sqlTime(a.primary.created_at) || b.primary.id - a.primary.id,
     old: (a, b) => sqlTime(a.primary.created_at) - sqlTime(b.primary.created_at) || a.primary.id - b.primary.id,
     drop: (a, b) => drop(a) - drop(b),
+    discount: (a, b) => bestDiscount(b) - bestDiscount(a),
     'price-asc': (a, b) => (a.price ?? Infinity) - (b.price ?? Infinity),
     'price-desc': (a, b) => (b.price ?? -1) - (a.price ?? -1),
     store: (a, b) => byName(a.best.merchant, b.best.merchant),
     brand: (a, b) => byName(a.primary.brand, b.primary.brand),
   };
-  return list.sort(sorters[$('#sort').value] || sorters.new);
+  return list.sort(sorters[filters.sort] || sorters.new);
 }
 
-// Fills a filter dropdown with the names in the current tab, with counts. Names differing only in case are merged.
-function renderNameFilter(select, allLabel, key) {
-  const current = select.value;
-  const counts = new Map();
-  for (const e of entries().filter(inView)) {
-    const seen = new Set();
-    for (const value of namesOf(e, key)) {
-      const name = [...counts.keys()].find((n) => sameName(n, value)) ?? value;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      counts.set(name, (counts.get(name) || 0) + 1);
-    }
+// Each active filter as a removable chip: [label, remove()].
+function activeFilters() {
+  const out = [];
+  const cur = listCurrency();
+  const drop = (key, value) => () => (filters[key] = filters[key].filter((v) => v !== value));
+  for (const v of filters.stores) out.push([v, drop('stores', v)]);
+  for (const v of filters.brands) out.push([v, drop('brands', v)]);
+  for (const v of filters.colors) out.push([v, drop('colors', v)]);
+  for (const v of filters.prices) out.push([priceLabel(v, cur), drop('prices', v)]);
+  for (const v of filters.show) out.push([SHOW_ONLY.find(([k]) => k === v)?.[1] || v, drop('show', v)]);
+  if (filters.added) out.push([`Added: ${ADDED.find(([k]) => k === filters.added)?.[1]}`, () => (filters.added = '')]);
+  return out;
+}
+
+const listCurrency = () => entries().find((e) => inView(e) && e.price != null)?.currency || 'USD';
+function wholeMoney(n, currency) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return String(n);
   }
-  const names = [...counts.keys()].sort(byName);
-  select.replaceChildren(new Option(allLabel, ''), ...names.map((n) => new Option(`${n} (${counts.get(n)})`, n)));
-  select.value = counts.has(current) ? current : '';
+}
+function priceLabel(key, currency) {
+  const [, lo, hi] = PRICE_BUCKETS.find(([k]) => k === key) || [];
+  if (lo == null) return key;
+  if (lo === 0) return `Under ${wholeMoney(hi, currency)}`;
+  if (hi === Infinity) return `${wholeMoney(lo, currency)}+`;
+  return `${wholeMoney(lo, currency)}–${wholeMoney(hi, currency)}`;
 }
 
 function renderFilters() {
-  renderNameFilter($('#merchant-filter'), 'All stores', 'merchant');
-  renderNameFilter($('#brand-filter'), 'All brands', 'brand');
-  const anyActive = ['#merchant-filter', '#brand-filter', '#date-filter'].map((sel) => {
-    const el = $(sel);
-    el.classList.toggle('active', Boolean(el.value));
-    return Boolean(el.value);
-  });
-  $('#clear-filters').hidden = !anyActive.some(Boolean);
-  $('.filters').hidden = !entries().some(inView);
+  const chips = activeFilters();
+  const count = $('#open-filters .badge-count');
+  count.textContent = chips.length;
+  count.hidden = !chips.length;
+  $('#open-filters').classList.toggle('active', chips.length > 0);
+  const row = $('#chips');
+  row.replaceChildren(
+    ...chips.map(([label, remove]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.textContent = label;
+      b.setAttribute('aria-label', `Remove filter: ${label}`);
+      b.onclick = () => {
+        remove();
+        saveFilters();
+        render();
+      };
+      return b;
+    })
+  );
+  if (chips.length > 1) {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'ghost chip-clear';
+    clear.textContent = 'Clear all';
+    clear.onclick = clearFilters;
+    row.append(clear);
+  }
+  row.hidden = !chips.length;
+  $('#sort-label').textContent = filters.sort !== 'new' ? `Sorted: ${SORTS.find(([k]) => k === filters.sort)?.[1]}` : '';
+  if ($('#search').value !== filters.q && document.activeElement !== $('#search')) $('#search').value = filters.q;
 }
+
+function clearFilters() {
+  filters = { ...blankFilters(), sort: filters.sort };
+  saveFilters();
+  render();
+}
+
+// ---------- The filter sheet ----------
+
+const expanded = new Set(); // sections showing all their options
+const LIMIT = 6;
+
+function el(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+// A list of radio buttons or checkboxes. options: [{ value, label, count }].
+function choiceList(type, name, options, isChecked, onToggle, { collapse = true } = {}) {
+  const wrap = el('div', 'fs-options');
+  const limit = expanded.has(name) || !collapse ? Infinity : LIMIT;
+  // Keep chosen options visible even when the list is collapsed.
+  const shown = options.filter((o, i) => i < limit || isChecked(o.value));
+  for (const o of shown) {
+    const label = el('label', 'fs-option');
+    const input = document.createElement('input');
+    input.type = type;
+    input.name = name;
+    input.value = o.value;
+    input.checked = isChecked(o.value);
+    input.onchange = () => onToggle(o.value, input.checked);
+    const text = el('span', 'fs-label', o.label);
+    label.append(input, el('span', `fs-mark ${type}`), text);
+    if (o.count != null) {
+      label.append(el('span', 'fs-count', String(o.count)));
+      if (!o.count && !input.checked) label.classList.add('empty');
+    }
+    wrap.append(label);
+  }
+  if (collapse && options.length > LIMIT) {
+    const more = el('button', 'ghost fs-more', expanded.has(name) ? '− Less' : `+ More (${options.length - LIMIT})`);
+    more.type = 'button';
+    more.onclick = () => {
+      expanded.has(name) ? expanded.delete(name) : expanded.add(name);
+      renderSheet();
+    };
+    wrap.append(more);
+  }
+  return wrap;
+}
+
+function fsSection(title, content) {
+  const s = el('section', 'fs-section');
+  s.append(el('h3', null, title), content);
+  return s;
+}
+
+// How many items there would be with this change to the filters.
+function countWith(patch) {
+  const f = { ...filters, ...patch };
+  return entries().filter((e) => passes(e, f)).length;
+}
+
+function nameOptions(key, field) {
+  const names = new Map();
+  for (const e of entries().filter((x) => passes(x, filters, key))) {
+    for (const n of namesOf(e, field)) {
+      const name = [...names.keys()].find((x) => sameName(x, n)) ?? n;
+      names.set(name, (names.get(name) || new Set()).add(e.key));
+    }
+  }
+  // Chosen names stay listed even when nothing else matches them.
+  for (const n of filters[key]) if (![...names.keys()].some((x) => sameName(x, n))) names.set(n, new Set());
+  return [...names.entries()].sort((a, b) => b[1].size - a[1].size || byName(a[0], b[0])).map(([value, set]) => ({ value, label: value, count: set.size }));
+}
+
+function toggleIn(key) {
+  return (value, on) => {
+    filters[key] = on ? [...new Set([...filters[key], value])] : filters[key].filter((v) => v !== value);
+    applySheet();
+  };
+}
+
+function renderSheet() {
+  const body = $('#filters .fs-body');
+  const scroll = body.scrollTop;
+  const cur = listCurrency();
+  const sections = [];
+
+  sections.push(fsSection('Sort By', choiceList('radio', 'sort', SORTS.map(([value, label]) => ({ value, label })), (v) => filters.sort === v, (v) => {
+    filters.sort = v;
+    applySheet();
+  }, { collapse: false })));
+
+  sections.push(fsSection('Show only', choiceList('checkbox', 'show', SHOW_ONLY.map(([value, label]) => ({
+    value, label, count: countWith({ show: [...new Set([...filters.show, value])] }),
+  })), (v) => filters.show.includes(v), toggleIn('show'))));
+
+  const stores = nameOptions('stores', 'merchant');
+  if (stores.length) sections.push(fsSection('Store', choiceList('checkbox', 'stores', stores, (v) => filters.stores.some((x) => sameName(x, v)), toggleIn('stores'))));
+  const brands = nameOptions('brands', 'brand');
+  if (brands.length) sections.push(fsSection('Brand', choiceList('checkbox', 'brands', brands, (v) => filters.brands.some((x) => sameName(x, v)), toggleIn('brands'))));
+
+  // Colour swatches for the colours on the list.
+  const pool = entries().filter((e) => passes(e, filters, 'colors'));
+  const famCount = new Map();
+  for (const e of pool) for (const f of colorFamilies(e)) famCount.set(f, (famCount.get(f) || 0) + 1);
+  const colors = COLOR_FAMILIES.filter(([name]) => famCount.has(name) || filters.colors.includes(name));
+  if (colors.length) {
+    const grid = el('div', 'swatches');
+    for (const [name, hex] of colors) {
+      const on = filters.colors.includes(name);
+      const b = el('button', 'swatch');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on);
+      b.title = `${name} (${famCount.get(name) || 0})`;
+      const dot = el('span', `dot${name === 'White' ? ' light' : ''}`);
+      dot.style.background = hex;
+      b.append(dot, el('span', null, name));
+      b.onclick = () => toggleIn('colors')(name, !on);
+      grid.append(b);
+    }
+    sections.push(fsSection('Color', grid));
+  }
+
+  sections.push(fsSection('Price', choiceList('checkbox', 'prices', PRICE_BUCKETS.map(([value]) => ({
+    value, label: priceLabel(value, cur), count: countWith({ prices: [value] }),
+  })), (v) => filters.prices.includes(v), toggleIn('prices'))));
+
+  sections.push(fsSection('Added', choiceList('radio', 'added', ADDED.map(([value, label]) => ({ value, label })), (v) => filters.added === v, (v) => {
+    filters.added = v;
+    applySheet();
+  }, { collapse: false })));
+
+  body.replaceChildren(...sections);
+  body.scrollTop = scroll;
+  const n = filtered().length;
+  $('#filters .fs-apply').textContent = n === 1 ? 'Show 1 item' : `Show ${n} items`;
+  $('#filters .fs-clear').disabled = !activeFilters().length;
+}
+
+function applySheet() {
+  saveFilters();
+  render();
+  renderSheet();
+}
+
+$('#open-filters').addEventListener('click', () => {
+  renderSheet();
+  $('#filters').showModal();
+  $('#filters .fs-body').scrollTop = 0;
+});
+$('#filters .fs-close').addEventListener('click', () => $('#filters').close());
+$('#filters .fs-apply').addEventListener('click', () => $('#filters').close());
+$('#filters .fs-clear').addEventListener('click', () => {
+  clearFilters();
+  renderSheet();
+});
+$('#filters').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+$('#search').addEventListener('input', () => {
+  filters.q = $('#search').value.trim();
+  saveFilters();
+  render();
+});
 
 function render() {
   const all = entries();
@@ -305,11 +596,26 @@ function render() {
   const empty = $('#empty');
   empty.hidden = list.length > 0;
   const hasAny = all.some(inView);
-  empty.textContent = hasAny
-    ? 'No items match these filters.'
-    : view === 'purchased'
-      ? 'Nothing marked as purchased yet.'
-      : 'Nothing here yet. Share a product page to this app, or paste a link above.';
+  empty.replaceChildren(
+    hasAny
+      ? filters.q && !activeFilters().length
+        ? `Nothing matches “${filters.q}”.`
+        : 'No items match these filters.'
+      : view === 'purchased'
+        ? 'Nothing marked as purchased yet.'
+        : 'Nothing here yet. Share a product page to this app, or paste a link above.'
+  );
+  if (hasAny && !list.length) {
+    const reset = el('button', 'ghost', 'Clear search and filters');
+    reset.onclick = () => {
+      filters = { ...blankFilters(), sort: filters.sort };
+      $('#search').value = '';
+      saveFilters();
+      render();
+    };
+    empty.append(document.createElement('br'), reset);
+  }
+  $('.list-tools').hidden = !hasAny;
 
   // Total in the first item's currency; prices in other currencies are converted when a rate is known.
   const totalCurrency = list.find((e) => e.price != null)?.currency;
@@ -469,6 +775,8 @@ function renderDetail() {
     ? [`${members.length} stores`, brand].filter(Boolean).join(' · ')
     : [item.merchant || item.site, brand && !sameName(brand, item.merchant) ? brand : ''].filter(Boolean).join(' · ');
   $('.detail-title', el).textContent = primary.title || members.find((m) => m.title)?.title || primary.url;
+  const color = primary.color || members.find((m) => m.color)?.color;
+  $('.detail-color', el).textContent = color ? `Colour: ${color}` : '';
   $('.price', el).textContent = money(entry.price ?? item.price, entry.price != null ? currency : item.currency);
   const where = $('.change', el);
   if (entry.grouped && entry.price != null) where.textContent = `best at ${best.merchant || best.site}`;
@@ -979,6 +1287,7 @@ function openEdit(item) {
   f.title.value = item.title || '';
   f.merchant.value = item.merchant || '';
   f.brand.value = item.brand || '';
+  f.color.value = item.color || '';
   f.target_price.value = item.target_price ?? '';
   f.price.value = '';
   f.price.placeholder = item.price != null ? String(item.price) : '';
@@ -999,6 +1308,7 @@ $('#edit').addEventListener('close', async () => {
     const body = { title: f.title.value, notes: f.notes.value, target_price: f.target_price.value };
     if (f.merchant.value.trim() !== (item.merchant || '')) body.merchant = f.merchant.value;
     if (f.brand.value.trim() !== (item.brand || '')) body.brand = f.brand.value;
+    if (f.color.value.trim() !== (item.color || '')) body.color = f.color.value;
     if (f.price.value) body.price = f.price.value;
     await api(`/api/items/${item.id}`, { method: 'PATCH', body });
     await load(); // notes and target price apply to every store's link
@@ -1057,12 +1367,6 @@ for (const tab of document.querySelectorAll('.tab')) {
     render();
   });
 }
-$('#sort').addEventListener('change', render);
-for (const sel of ['#merchant-filter', '#brand-filter', '#date-filter']) $(sel).addEventListener('change', render);
-$('#clear-filters').addEventListener('click', () => {
-  for (const sel of ['#merchant-filter', '#brand-filter', '#date-filter']) $(sel).value = '';
-  render();
-});
 
 // Handles links arriving from the Android share sheet (Web Share Target → /share?url=&title=&text=).
 async function handleShare() {

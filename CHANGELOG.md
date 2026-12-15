@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-12-14)
+
+- **Filter sheet:** the filter dropdowns are replaced by a full-screen *Filter* sheet: Sort By, Show only (in stock, on sale, lowest price yet, at or below target), Store, Brand, Color swatches, Price ranges and Added. Every option shows how many items it would give, and the button shows the result, e.g. "Show 6 items".
+- **Search** your list by name, store, brand, colour, size or notes.
+- Active filters show as chips under the search box. Tap one to remove it.
+- Your filters and sort are remembered between visits.
+- **Colours** are detected from store pages (product data, Shopify colour option, Nike) and can be edited under ✎ Edit.
+- New sort: biggest discount.
+
 ## 1.2.1 (2026-12-14)
 
 - Nike sale prices: the "% off" badge now works on Nike, which keeps its regular price in the page's app data. A size you pick keeps the badge when it's sold at the sale price.

@@ -68,6 +68,7 @@ export async function refreshItem(db, id, config, { scrapeImpl = scrape } = {}) 
   // Keep a merchant name the user typed; otherwise use the best detected one.
   if (data.merchant && !item.merchant_locked) fields.merchant = data.merchant;
   if (data.brand && !item.brand_locked) fields.brand = String(data.brand).slice(0, 60);
+  if (data.color && !item.color_locked) fields.color = String(data.color).slice(0, 60);
   if (data.codes?.length) fields.codes = data.codes.join(' ');
   const variants = Array.isArray(data.variants) && data.variants.length ? data.variants.slice(0, 80) : null;
   fields.variants = variants ? JSON.stringify(variants) : null;

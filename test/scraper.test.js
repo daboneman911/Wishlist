@@ -171,3 +171,11 @@ test('finds the regular price in embedded app data (Nike)', () => {
   assert.deepEqual([d.price, d.listPrice], [86.97, 145], 'the selected product, not a recommendation');
   assert.equal(extractFromHtml(`${ld}<script>{"prices":{"currentPrice":86.97,"initialPrice":86.97}}</script>`, 'https://x.example/p').listPrice ?? null, null);
 });
+
+test('finds the item colour', () => {
+  const ld = `<script type="application/ld+json">{"@type":"Product","name":"Tee","color":"Heather Grey","offers":{"price":40}}</script>`;
+  assert.equal(extractFromHtml(ld, 'https://shop.example/t').color, 'Heather Grey');
+  const nike = `<meta property="og:title" content="Windrunner"><meta property="product:price:amount" content="90">
+    <script>{"colorDescription":"Pink"},{"selectedProduct":{"colorDescription":"Black/Summit White"}}</script>`;
+  assert.equal(extractFromHtml(nike, 'https://www.nike.com/t/x').color, 'Black/Summit White', 'the selected product, not a recommendation');
+});

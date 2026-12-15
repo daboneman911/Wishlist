@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl, guessBrand, productCodes } from '../src/scraper.js';
+import { parsePrice, normalizeUrl, extractUrl, extractFromHtml, detectMerchant, merchantFromUrl, guessBrand, productCodes, sizeKey } from '../src/scraper.js';
 
 test('parsePrice handles common formats', () => {
   assert.equal(parsePrice('$1,299.99'), 1299.99);
@@ -135,4 +135,30 @@ test('finds product codes for matching the same item at other stores', () => {
   // Six-digit numbers in URLs are usually store ids, not style codes.
   assert.deepEqual(productCodes({ url: 'https://shop.example/item/123456-789' }), []);
   assert.deepEqual(productCodes({ gtins: ['0000000000000', '123'], mpns: ['n/a', 'WH-1000XM5'] }), ['mpn:WH-1000XM5']);
+});
+
+test('finds the store\'s regular price when an item is on sale', () => {
+  const ld = `<script type="application/ld+json">${JSON.stringify({
+    '@type': 'Product', name: 'Jacket',
+    offers: { '@type': 'Offer', price: 140, priceCurrency: 'USD',
+      priceSpecification: [{ '@type': 'UnitPriceSpecification', priceType: 'https://schema.org/StrikethroughPrice', price: 200 }] },
+  })}</script>`;
+  assert.deepEqual([extractFromHtml(ld, 'https://shop.example/j').price, extractFromHtml(ld, 'https://shop.example/j').listPrice], [140, 200]);
+  const amazon = `<span id="productTitle">Headphones</span><div id="corePriceDisplay_desktop_feature_div">
+    <span class="a-price"><span class="a-offscreen">$248.00</span></span>
+    <span class="a-price a-text-price" data-a-strike="true"><span class="a-offscreen">$349.99</span></span></div>`;
+  const a = extractFromHtml(amazon, 'https://www.amazon.com/dp/B0ABC12345');
+  assert.deepEqual([a.price, a.listPrice], [248, 349.99]);
+});
+
+test('reads sizes from a JSON-LD product group and matches size names', () => {
+  const variant = (size, price, stock) => ({ '@type': 'Product', size, color: 'Black', offers: { price, priceCurrency: 'USD', availability: `https://schema.org/${stock}` } });
+  const html = `<script type="application/ld+json">${JSON.stringify({
+    '@type': 'ProductGroup', name: 'Boot', hasVariant: [variant('9', 180, 'InStock'), variant('10', 180, 'OutOfStock')],
+  })}</script>`;
+  assert.deepEqual(extractFromHtml(html, 'https://shop.example/b').variants.map((v) => [v.name, v.available]), [['9', true], ['10', false]]);
+  for (const [a, b] of [['US 10', '10'], ['10.0', '10'], ['M 10 / W 11.5', '10'], ['Medium', 'M'], ['X-Large', 'XL'], ['10½', '10.5']]) {
+    assert.equal(sizeKey(a), sizeKey(b), `${a} = ${b}`);
+  }
+  assert.notEqual(sizeKey('UK 9'), sizeKey('US 9'));
 });

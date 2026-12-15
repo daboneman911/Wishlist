@@ -186,6 +186,61 @@ function guessCurrency(str) {
   return null;
 }
 
+// ---------- Sizes ----------
+
+const CLOTHING_SIZES = { 'xx-small': 'xxs', 'x-small': 'xs', small: 's', medium: 'm', large: 'l', 'x-large': 'xl', 'xx-large': 'xxl', 'xxx-large': 'xxxl' };
+
+// A comparable form of a size name, so "US 10", "10.0", "M 10 / W 11.5" and "10" all match, as do "Medium" and "M".
+export function sizeKey(name) {
+  let s = decodeEntities(String(name ?? '')).toLowerCase().trim();
+  s = s.replace(/½/g, '.5').split('/')[0];
+  s = s.replace(/\b(size|us|men'?s|mens)\b/g, ' ').replace(/^\s*m\s+(?=\d)/, '').trim();
+  if (CLOTHING_SIZES[s.replace(/\s+/g, '-')]) return CLOTHING_SIZES[s.replace(/\s+/g, '-')];
+  s = s.replace(/[^0-9a-z.]/g, '');
+  return s.replace(/^(\d+)\.0$/, '$1');
+}
+
+// The offer for one size from a list of variants: { name, price, available, list_price }, or { missing: true }.
+export function sizedOffer(variants, size) {
+  if (!size || !Array.isArray(variants) || !variants.length) return null;
+  const key = sizeKey(size);
+  const v = variants.find((x) => sizeKey(x.name) === key);
+  return v || { missing: true };
+}
+
+const SIZE_OPTION = /size|taille|gr(ö|oe)(ß|ss)e|talla|taglia|maat/i;
+
+// Sizes from Shopify product JSON, limited to the colour (or other options) of the chosen variant.
+function shopifyVariants(p, chosen) {
+  const names = (p.options || []).map((o) => (typeof o === 'string' ? o : o?.name) || '');
+  let idx = names.findIndex((n) => SIZE_OPTION.test(n));
+  if (idx < 0 && names.length === 1 && !/^title$/i.test(names[0])) idx = 0;
+  if (idx < 0 || !Array.isArray(p.variants) || p.variants.length < 2) return [];
+  const opt = (v, i) => v[`option${i + 1}`] ?? v.options?.[i];
+  const sameOtherOptions = (v) => names.every((_, i) => i === idx || !chosen || opt(v, i) === opt(chosen, i));
+  const cents = (c) => (typeof c === 'number' ? c / 100 : parsePrice(c));
+  return p.variants.filter(sameOtherOptions).map((v) => ({
+    name: String(opt(v, idx) ?? v.title ?? '').slice(0, 40),
+    price: cents(v.price),
+    available: Boolean(v.available),
+    list_price: v.compare_at_price ? cents(v.compare_at_price) : null,
+  })).filter((v) => v.name);
+}
+
+// Sizes from a JSON-LD ProductGroup's variants. Skipped when the variants span several colours.
+function ldVariants(product) {
+  const list = Array.isArray(product.hasVariant) ? product.hasVariant : [];
+  const sized = list.filter((v) => v && typeof v === 'object' && v.size != null);
+  if (sized.length < 2) return [];
+  const colours = new Set(sized.map((v) => (typeof v.color === 'object' ? v.color?.name : v.color) || ''));
+  if (colours.size > 1) return [];
+  return sized.map((v) => {
+    const offer = offerPrice(v.offers);
+    const size = typeof v.size === 'object' ? v.size.name ?? v.size.value : v.size;
+    return { name: String(size ?? '').slice(0, 40), price: offer?.price ?? null, available: offer ? offer.available !== false : false, list_price: offer?.listPrice ?? null };
+  }).filter((v) => v.name);
+}
+
 // ---------- Product codes (used to recognise the same product at different stores) ----------
 
 // Nike/Jordan-style codes: "DD1391-100", "555088-134".
@@ -313,8 +368,13 @@ function offerPrice(offers) {
     if (!o || typeof o !== 'object') continue;
     const currency = o.priceCurrency || o.priceSpecification?.priceCurrency || null;
     const spec = Array.isArray(o.priceSpecification) ? o.priceSpecification[0] : o.priceSpecification;
-    const price = parsePrice(o.price ?? o.lowPrice ?? spec?.price);
-    if (price) candidates.push({ price, currency, available: !/OutOfStock|SoldOut|Discontinued/i.test(o.availability || '') });
+    const specs = [o.priceSpecification].flat().filter((x) => x && typeof x === 'object');
+    // The store's regular price, shown crossed out next to a sale price.
+    const listSpec = specs.find((x) => /ListPrice|StrikethroughPrice|MSRP|SRP/i.test(x.priceType || ''));
+    const saleSpec = specs.find((x) => !/ListPrice|StrikethroughPrice|MSRP|SRP/i.test(x.priceType || ''));
+    const price = parsePrice(o.price ?? o.lowPrice ?? saleSpec?.price ?? (listSpec ? null : spec?.price));
+    const listPrice = parsePrice(listSpec?.price) ?? null;
+    if (price) candidates.push({ price, currency, listPrice, available: !/OutOfStock|SoldOut|Discontinued/i.test(o.availability || '') });
     if (o.offers) {
       const nested = offerPrice(o.offers);
       if (nested) candidates.push(nested);
@@ -341,7 +401,9 @@ function fromJsonLd(html) {
       image: firstImage(product.image),
       price: offer?.price ?? null,
       currency: offer?.currency ?? null,
+      listPrice: offer?.listPrice ?? null,
       available: offer?.available,
+      variants: ldVariants(product),
       ids: ldIdentifiers(product),
       source: 'json-ld',
     };
@@ -366,6 +428,7 @@ function fromMeta(html) {
       skus: [meta['product:retailer_item_id'], meta['product:sku'], meta['sku']].filter(Boolean),
     },
     price,
+    listPrice: parsePrice(meta['product:original_price:amount'] ?? meta['og:original_price:amount']),
     currency:
       meta['product:price:currency'] || meta['og:price:currency'] || meta['pricecurrency'] || (price ? guessCurrency(meta['twitter:data1']) : null),
     source: 'meta',
@@ -396,6 +459,9 @@ function fromAmazon(html) {
   const raw = off?.[1] || legacy?.[1];
   out.price = parsePrice(raw) ?? parsePrice(amount?.[1]);
   out.currency = guessCurrency(raw) || html.match(/"currencyCode"\s*:\s*"([A-Z]{3})"/)?.[1] || null;
+  // "List Price" / "Typical price", shown struck through.
+  const strike = block.match(/data-a-strike=["']true["'][^>]*>\s*<span class=["']a-offscreen["']>([^<]+)<\/span>/i);
+  out.listPrice = parsePrice(strike?.[1]);
   return out;
 }
 
@@ -410,11 +476,14 @@ async function fromShopify(url, fetchImpl) {
   const p = await res.json();
   const v = (variant && p.variants?.find((x) => String(x.id) === variant)) || p.variants?.find((x) => x.available) || p.variants?.[0];
   const cents = v?.price ?? p.price;
+  const compare = v?.compare_at_price ?? p.compare_at_price;
   return {
     title: p.title || null,
     image: p.featured_image ? (p.featured_image.startsWith('//') ? 'https:' + p.featured_image : p.featured_image) : null,
     price: typeof cents === 'number' ? cents / 100 : parsePrice(cents),
     available: v?.available ?? p.available,
+    listPrice: compare ? (typeof compare === 'number' ? compare / 100 : parsePrice(compare)) : null,
+    variants: shopifyVariants(p, v),
     brand: cleanBrand(p.vendor),
     ids: {
       gtins: (p.variants || []).map((x) => x.barcode).filter(Boolean),
@@ -445,7 +514,7 @@ function merge(...parts) {
   for (const p of parts) {
     if (!p) continue;
     for (const [k, v] of Object.entries(p)) {
-      if (v != null && v !== '' && out[k] == null) out[k] = v;
+      if (v != null && v !== '' && !(Array.isArray(v) && !v.length) && out[k] == null) out[k] = v;
     }
   }
   return out;
@@ -515,7 +584,9 @@ export async function scrape(url, { fetchImpl = fetch } = {}) {
         data.source = 'shopify';
         data.title ??= shop.title;
         data.image ??= shop.image;
-        data.available ??= shop.available;
+        data.available = shop.available ?? data.available;
+        data.listPrice = shop.listPrice;
+        if (shop.variants.length) data.variants = shop.variants;
         if (shop.brand) data.brand = shop.brand;
         data.codes = [...new Set([...(data.codes || []), ...productCodes({ ...shop.ids, url: finalUrl })])].slice(0, 60);
         data.currency ??= html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] || null;

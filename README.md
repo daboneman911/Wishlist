@@ -31,7 +31,7 @@ It's safe alongside other things on the Pi. If Tailscale already serves somethin
 
 - When it asks, open the Tailscale link and sign in (a free account). If it asks you to enable HTTPS, open that link too.
 - On your phone, install the **Tailscale** app and sign in with the same account. You need it running to reach the wishlist.
-- **To update later:** `cd ~/wishlist && ./deploy/pi-update.sh`
+- **To update later:** `cd ~/wishlist && ./deploy/pi-update.sh`. It tells you which version you went from and to. The version you're running is shown at the bottom of the app, and [CHANGELOG.md](CHANGELOG.md) lists what changed.
 - **To see logs:** `journalctl -u wishlist -f`. **To change settings:** edit `~/wishlist/.env`, then run `sudo systemctl restart wishlist`.
 - Your list is stored in `~/wishlist/data/wishlist.db`. Copy that file to back it up.
 

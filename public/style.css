@@ -185,3 +185,4 @@ button.store-more { padding: 0 6px; font-size: 1.05rem; line-height: 1; }
 #add-store-form select { width: 100%; }
 #add-store-form .hint { margin: 0; color: var(--muted); font-size: 0.88rem; }
 #add-store-form a.find { color: var(--accent); font-weight: 600; text-decoration: none; }
+#version { text-align: center; color: var(--muted); font-size: 0.75rem; margin: 24px 0 8px; }

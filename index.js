@@ -1,6 +1,7 @@
 import { openDb } from './src/db.js';
 import { createServer } from './src/server.js';
 import { startScheduler } from './src/tracker.js';
+import { VERSION } from './src/version.js';
 
 const config = {
   port: Number(process.env.PORT) || 3000,
@@ -18,6 +19,6 @@ if (!config.token) {
 
 const db = openDb(config.dbFile);
 createServer(db, config).listen(config.port, () => {
-  console.log(`Wishlist running on http://localhost:${config.port} (prices checked every ${config.refreshHours}h)`);
+  console.log(`Wishlist ${VERSION} running on http://localhost:${config.port} (prices checked every ${config.refreshHours}h)`);
 });
 startScheduler(db, config);

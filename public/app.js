@@ -697,7 +697,8 @@ async function handleShare() {
 
 async function start() {
   try {
-    await api('/api/session');
+    const session = await api('/api/session');
+    $('#version').textContent = session.version ? `Wishlist v${session.version}` : '';
   } catch {
     return; // showLogin() already called; the share (if any) is handled after sign-in.
   }
